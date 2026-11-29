@@ -135,11 +135,13 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
         edit_prompt = AsyncMock()
         notify = AsyncMock()
 
-        with patch.object(app, "consume_admin_session", AsyncMock(return_value=False)), \\
-             patch.object(app, "moderation_chat_id", return_value=-100222), \\
-             patch.object(app, "deliver_group_reply", deliver), \\
-             patch.object(app, "edit_reply_prompt", edit_prompt), \\
-             patch.object(app, "safe_answer", notify):
+        with (
+            patch.object(app, "consume_admin_session", AsyncMock(return_value=False)),
+            patch.object(app, "moderation_chat_id", return_value=-100222),
+            patch.object(app, "deliver_group_reply", deliver),
+            patch.object(app, "edit_reply_prompt", edit_prompt),
+            patch.object(app, "safe_answer", notify),
+        ):
             await app.group_reply_handler(message, object())
 
         deliver.assert_awaited_once()
@@ -175,10 +177,12 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
                 )
                 deliver = AsyncMock()
                 notify = AsyncMock()
-                with patch.object(app, "consume_admin_session", AsyncMock(return_value=False)), \\
-                     patch.object(app, "moderation_chat_id", return_value=-100222), \\
-                     patch.object(app, "deliver_group_reply", deliver), \\
-                     patch.object(app, "safe_answer", notify):
+                with (
+                    patch.object(app, "consume_admin_session", AsyncMock(return_value=False)),
+                    patch.object(app, "moderation_chat_id", return_value=-100222),
+                    patch.object(app, "deliver_group_reply", deliver),
+                    patch.object(app, "safe_answer", notify),
+                ):
                     await app.group_reply_handler(message, object())
                 deliver.assert_not_awaited()
                 notify.assert_awaited_once()
