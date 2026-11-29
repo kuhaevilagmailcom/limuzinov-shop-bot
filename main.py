@@ -2716,119 +2716,60 @@ async def inbox(message: Message, bot: Bot) -> None:
         await send_to_moderation_group(bot, sub_id)
 
 
-def replied_moderation_message_id(message: Message) -> int | None:
-    """Extract target message ID from normal and cross-topic Telegram replies."""
-    original = getattr(message, "reply_to_message", None)
-    if original is not None:
-        return int(original.message_id)
-    external = getattr(message, "external_reply", None)
-    external_chat = getattr(external, "chat", None)
-    if (
-        external is not None
-        and external_chat is not None
-        and same_chat(getattr(external_chat, "id", None), message.chat.id)
-        and getattr(external, "message_id", None) is not None
-    ):
-        return int(external.message_id)
-    return None
-
-
-def submission_for_reply_target(replied_id: int, replied_to_message=None):
-    """Resolve a suggestion even if its older message-ID mapping is missing."""
-    sub = db.submission_for_moderation_message(replied_id)
-    if sub:
-        return sub
-    markup = getattr(replied_to_message, "reply_markup", None)
-    if markup is None:
-        return None
-    for row in getattr(markup, "inline_keyboard", ()) or ():
-        for button in row:
-            data = getattr(button, "callback_data", "") or ""
-            parts = data.split(":")
-            if len(parts) == 3 and parts[0] == "mod" and parts[2].isdigit():
-                found = db.get(int(parts[2]))
-                if found:
-                    logger.info("Recovered suggestion %s from reply keyboard", found["id"])
-                    return found
-    return None
-
-
 @router.message(F.chat.type.in_({"group", "supergroup"}))
 async def group_reply_handler(message: Message, bot: Bot) -> None:
-    """Send a swipe reply on a moderation post to its author without any button."""
+    """Deliver the next ordinary group message after a moderator presses 'Ответить'."""
     if await consume_admin_session(message, bot):
         return
     if not same_chat(message.chat.id, moderation_chat_id()):
         return
 
-    # Telegram represents anonymous group admins with a synthetic bot user.
-    # They should be able to reply too, but ignore actual other bots to avoid loops.
     sender = getattr(message, "from_user", None)
-    sender_chat = getattr(message, "sender_chat", None)
-    anonymous_admin = (
-        sender_chat is not None
-        and same_chat(getattr(sender_chat, "id", None), message.chat.id)
-    )
     if (
-        not anonymous_admin
-        and (not sender or getattr(sender, "is_bot", False))
-    ) or getattr(message, "is_automatic_forward", False):
+        not sender
+        or getattr(sender, "is_bot", False)
+        or getattr(message, "is_automatic_forward", False)
+    ):
         return
 
     incoming_text = getattr(message, "text", None)
-    replied_id = replied_moderation_message_id(message)
-    if replied_id is None or (incoming_text and incoming_text.startswith("/")):
+    if incoming_text and incoming_text.startswith("/"):
         return
 
-    moderator_id = getattr(sender, "id", 0) if not anonymous_admin else 0
-    session = reply_sessions.get(moderator_id) if moderator_id else None
-    reply_target = None
-    used_session = False
+    moderator_id = int(sender.id)
+    session = reply_sessions.get(moderator_id)
+    if not session:
+        return
 
-    if session:
-        prompt_id = int(session["prompt_message_id"])
-        active_sub = db.get(int(session["sub_id"]))
-        session_message_ids = {prompt_id}
-        if active_sub and active_sub["admin_card_id"]:
-            session_message_ids.add(int(active_sub["admin_card_id"]))
-        if active_sub:
-            session_message_ids.update(db.moderation_message_ids(int(active_sub["id"])))
-        if replied_id in session_message_ids:
-            if asyncio.get_running_loop().time() >= float(session["deadline"]):
-                clear_reply_session(moderator_id)
-                await edit_reply_prompt(
-                    bot, message.chat.id, prompt_id,
-                    f"{ce('timer')} <b>Время ответа истекло.</b>",
-                )
-                if replied_id == prompt_id:
-                    return
-            else:
-                reply_target = session
-                used_session = True
-
-    if reply_target is None:
-        sub = submission_for_reply_target(
-            replied_id, getattr(message, "reply_to_message", None)
+    # Telegram reply-to-message is deliberately not used for moderator replies.
+    # The dedicated button opens a short session; the moderator sends a normal
+    # message in the group instead of swiping/replying to a card or prompt.
+    if (
+        getattr(message, "reply_to_message", None) is not None
+        or getattr(message, "external_reply", None) is not None
+    ):
+        await safe_answer(
+            message,
+            f"{ce('warning')} Ответ через Reply отключён. "
+            "Отправь обычное сообщение без ответа на другое сообщение.",
         )
-        if not sub:
-            logger.info(
-                "Cannot route moderator reply: chat=%s reply_to=%s moderator=%s",
-                message.chat.id, replied_id, moderator_id,
-            )
-            # Show an actionable error only if a user replied to this bot's
-            # message; unrelated group conversations should be left alone.
-            original_sender = getattr(
-                getattr(message, "reply_to_message", None), "from_user", None
-            )
-            if original_sender and getattr(original_sender, "id", None) == getattr(bot, "id", None):
-                await safe_answer(
-                    message,
-                    f"{ce('warning')} Не нашёл заявку для этого сообщения. "
-                    "Попробуй ответить на сам пост с кнопками или отправь новую заявку.",
-                )
-            return
-        reply_target = {"sub_id": int(sub["id"]), "user_id": int(sub["user_id"])}
+        return
 
+    if asyncio.get_running_loop().time() >= float(session["deadline"]):
+        old_session = clear_reply_session(moderator_id)
+        if old_session:
+            await edit_reply_prompt(
+                bot,
+                message.chat.id,
+                int(old_session["prompt_message_id"]),
+                f"{ce('timer')} <b>Время ответа истекло.</b>",
+            )
+        return
+
+    reply_target = {
+        "sub_id": int(session["sub_id"]),
+        "user_id": int(session["user_id"]),
+    }
     try:
         await deliver_group_reply(bot, message, reply_target)
     except TelegramAPIError as exc:
@@ -2843,13 +2784,14 @@ async def group_reply_handler(message: Message, bot: Bot) -> None:
         )
         return
 
-    if used_session:
-        old_session = clear_reply_session(moderator_id)
-        if old_session:
-            await edit_reply_prompt(
-                bot, message.chat.id, int(old_session["prompt_message_id"]),
-                f"{ce('check')} <b>Ответ отправлен пользователю.</b>",
-            )
+    old_session = clear_reply_session(moderator_id)
+    if old_session:
+        await edit_reply_prompt(
+            bot,
+            message.chat.id,
+            int(old_session["prompt_message_id"]),
+            f"{ce('check')} <b>Ответ отправлен пользователю.</b>",
+        )
     await safe_answer(message, f"{ce('check')} Ответ отправлен пользователю.")
 
 async def update_moderation_card(bot: Bot, sub, status: str) -> None:
@@ -3212,7 +3154,7 @@ async def moderate(callback: CallbackQuery, bot: Bot) -> None:
         existing = reply_sessions.get(callback.from_user.id)
         if existing and asyncio.get_running_loop().time() < float(existing["deadline"]):
             await callback.answer(
-                "У тебя уже открыт ответ. Ответь на сообщение-напоминание или отмени его.",
+                "У тебя уже открыт ответ. Отправь обычное сообщение в группу или отмени его.",
                 show_alert=True,
             )
             return
@@ -3230,16 +3172,12 @@ async def moderate(callback: CallbackQuery, bot: Bot) -> None:
             bot,
             chat_id=message.chat.id,
             text=(
-                f"{ce('chat')} <b>Ответь на это сообщение или прямо на карточку заявки, чтобы отправить ответ пользователю.</b>\n"
+                f"{ce('chat')} <b>Отправь обычное сообщение в группу, чтобы ответить пользователю. Не используй Telegram Reply.</b>\n"
                 f"{ce('timer')} У тебя есть <b>15 минут</b>. Ответ придёт пользователю в личку с цитатой его предложения.\n\n"
                 f"<b>Исходное сообщение:</b>\n<blockquote>"
                 f"{html.escape(str(sub['quote_text'] or '[Сообщение]'))}</blockquote>"
             ),
             reply_markup=reply_cancel_buttons(sub_id),
-            reply_parameters=ReplyParameters(
-                message_id=message.message_id,
-                allow_sending_without_reply=True,
-            ),
         )
         reply_sessions[callback.from_user.id] = {
             "sub_id": sub_id,
@@ -3251,7 +3189,7 @@ async def moderate(callback: CallbackQuery, bot: Bot) -> None:
         reply_jobs[callback.from_user.id] = asyncio.create_task(
             expire_reply_session(bot, callback.from_user.id, sub_id, message.chat.id, prompt.message_id)
         )
-        await callback.answer("Ответ открыт. Ответь на подсказку бота или карточку заявки в группе.")
+        await callback.answer("Ответ открыт. Отправь обычное сообщение в группу без Reply.")
         return
 
     # Only the decision actions require a pending suggestion.
