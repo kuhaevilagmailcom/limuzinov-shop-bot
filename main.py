@@ -2741,17 +2741,18 @@ async def group_reply_handler(message: Message, bot: Bot) -> None:
     if not session:
         return
 
-    # Telegram reply-to-message is deliberately not used for moderator replies.
-    # The dedicated button opens a short session; the moderator sends a normal
-    # message in the group instead of swiping/replying to a card or prompt.
+    # Only a Telegram Reply to the bot's own prompt belongs to this session.
+    # Replies to the submission card or any other group message must not be sent
+    # to the author accidentally.
+    replied_message = getattr(message, "reply_to_message", None)
     if (
-        getattr(message, "reply_to_message", None) is not None
-        or getattr(message, "external_reply", None) is not None
+        replied_message is None
+        or int(getattr(replied_message, "message_id", 0))
+        != int(session["prompt_message_id"])
     ):
         await safe_answer(
             message,
-            f"{ce('warning')} Ответ через Reply отключён. "
-            "Отправь обычное сообщение без ответа на другое сообщение.",
+            f"{ce('warning')} Ответь через Telegram Reply именно на сообщение-подсказку бота.",
         )
         return
 
@@ -3154,7 +3155,7 @@ async def moderate(callback: CallbackQuery, bot: Bot) -> None:
         existing = reply_sessions.get(callback.from_user.id)
         if existing and asyncio.get_running_loop().time() < float(existing["deadline"]):
             await callback.answer(
-                "У тебя уже открыт ответ. Отправь обычное сообщение в группу или отмени его.",
+                "У тебя уже открыт ответ. Ответь на сообщение-подсказку бота или отмени его.",
                 show_alert=True,
             )
             return
@@ -3172,7 +3173,7 @@ async def moderate(callback: CallbackQuery, bot: Bot) -> None:
             bot,
             chat_id=message.chat.id,
             text=(
-                f"{ce('chat')} <b>Отправь обычное сообщение в группу, чтобы ответить пользователю. Не используй Telegram Reply.</b>\n"
+                f"{ce('chat')} <b>Чтобы ответить пользователю, нажми Reply на это сообщение и отправь текст или медиа.</b>\n"
                 f"{ce('timer')} У тебя есть <b>15 минут</b>. Ответ придёт пользователю в личку с цитатой его предложения.\n\n"
                 f"<b>Исходное сообщение:</b>\n<blockquote>"
                 f"{html.escape(str(sub['quote_text'] or '[Сообщение]'))}</blockquote>"
@@ -3189,7 +3190,7 @@ async def moderate(callback: CallbackQuery, bot: Bot) -> None:
         reply_jobs[callback.from_user.id] = asyncio.create_task(
             expire_reply_session(bot, callback.from_user.id, sub_id, message.chat.id, prompt.message_id)
         )
-        await callback.answer("Ответ открыт. Отправь обычное сообщение в группу без Reply.")
+        await callback.answer("Ответ открыт. Ответь через Reply на сообщение-подсказку бота.")
         return
 
     # Only the decision actions require a pending suggestion.
