@@ -2718,7 +2718,7 @@ async def inbox(message: Message, bot: Bot) -> None:
 
 @router.message(F.chat.type.in_({"group", "supergroup"}))
 async def group_reply_handler(message: Message, bot: Bot) -> None:
-    """Deliver the next ordinary group message after a moderator presses 'Ответить'."""
+    """Deliver only a Telegram Reply to the bot prompt opened by the 'Ответить' button."""
     if await consume_admin_session(message, bot):
         return
     if not same_chat(message.chat.id, moderation_chat_id()):
@@ -2741,6 +2741,17 @@ async def group_reply_handler(message: Message, bot: Bot) -> None:
     if not session:
         return
 
+    if asyncio.get_running_loop().time() >= float(session["deadline"]):
+        old_session = clear_reply_session(moderator_id)
+        if old_session:
+            await edit_reply_prompt(
+                bot,
+                message.chat.id,
+                int(old_session["prompt_message_id"]),
+                f"{ce('timer')} <b>Время ответа истекло.</b>",
+            )
+        return
+
     # Only a Telegram Reply to the bot's own prompt belongs to this session.
     # Replies to the submission card or any other group message must not be sent
     # to the author accidentally.
@@ -2754,17 +2765,6 @@ async def group_reply_handler(message: Message, bot: Bot) -> None:
             message,
             f"{ce('warning')} Ответь через Telegram Reply именно на сообщение-подсказку бота.",
         )
-        return
-
-    if asyncio.get_running_loop().time() >= float(session["deadline"]):
-        old_session = clear_reply_session(moderator_id)
-        if old_session:
-            await edit_reply_prompt(
-                bot,
-                message.chat.id,
-                int(old_session["prompt_message_id"]),
-                f"{ce('timer')} <b>Время ответа истекло.</b>",
-            )
         return
 
     reply_target = {
