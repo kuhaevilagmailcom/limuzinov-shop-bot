@@ -57,6 +57,25 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
         for moderator_id in list(app.reply_sessions):
             app.clear_reply_session(moderator_id)
 
+    async def test_keyboard_refresh_keeps_reply_button_on_processed_messages(self):
+        sub = {
+            "id": 42,
+            "admin_card_id": 321,
+            "admin_card_mode": "content",
+        }
+        edit = AsyncMock()
+        fake_db = SimpleNamespace(moderation_message_ids=lambda _id: [321, 322])
+        with patch.object(app, "db", fake_db), \\
+             patch.object(app, "moderation_chat_id", return_value=-100222), \\
+             patch.object(app, "safe_edit_reply_markup", edit):
+            for status in ("published", "rejected"):
+                with self.subTest(status=status):
+                    edit.reset_mock()
+                    self.assertTrue(await app.refresh_submission_keyboards(object(), sub, status))
+                    self.assertEqual(edit.await_count, 2)
+                    for call in edit.await_args_list:
+                        self.assertIn("mod:reply:42", actions(call.args[3]))
+
     async def test_reply_button_opens_plain_message_session_after_decision(self):
         fake_db = SimpleNamespace(
             get=lambda _id: {
