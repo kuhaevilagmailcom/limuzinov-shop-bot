@@ -107,13 +107,13 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
 
         prompt_send.assert_awaited_once()
         self.assertNotIn("reply_parameters", prompt_send.await_args.kwargs)
-        self.assertIn("Не используй Telegram Reply", prompt_send.await_args.kwargs["text"])
+        self.assertIn("нажми Reply на это сообщение", prompt_send.await_args.kwargs["text"])
         self.assertEqual(app.reply_sessions[999]["sub_id"], 42)
         self.assertEqual(app.reply_sessions[999]["user_id"], 7)
-        self.assertIn("без Reply", callback.answer.await_args.args[0])
+        self.assertIn("Reply на сообщение-подсказку", callback.answer.await_args.args[0])
         app.clear_reply_session(999)
 
-    async def test_plain_message_is_delivered_for_active_button_session(self):
+    async def test_reply_to_bot_prompt_is_delivered_for_active_button_session(self):
         session = {
             "sub_id": 42,
             "user_id": 7,
@@ -126,15 +126,19 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
             chat=SimpleNamespace(id=-100222),
             text="Ответ пользователю",
             is_automatic_forward=False,
+            reply_to_message=SimpleNamespace(
+                message_id=555,
+                from_user=SimpleNamespace(id=123, is_bot=True),
+            ),
         )
         deliver = AsyncMock()
         edit_prompt = AsyncMock()
         notify = AsyncMock()
 
-        with patch.object(app, "consume_admin_session", AsyncMock(return_value=False)), \
-             patch.object(app, "moderation_chat_id", return_value=-100222), \
-             patch.object(app, "deliver_group_reply", deliver), \
-             patch.object(app, "edit_reply_prompt", edit_prompt), \
+        with patch.object(app, "consume_admin_session", AsyncMock(return_value=False)), \\
+             patch.object(app, "moderation_chat_id", return_value=-100222), \\
+             patch.object(app, "deliver_group_reply", deliver), \\
+             patch.object(app, "edit_reply_prompt", edit_prompt), \\
              patch.object(app, "safe_answer", notify):
             await app.group_reply_handler(message, object())
 
@@ -148,7 +152,7 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Ответ отправлен", edit_prompt.await_args.args[3])
         notify.assert_awaited_once()
 
-    async def test_telegram_reply_to_message_is_ignored_and_session_stays_open(self):
+    async def test_reply_to_other_message_or_plain_message_is_ignored(self):
         session = {
             "sub_id": 42,
             "user_id": 7,
@@ -158,6 +162,7 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
         app.reply_sessions[999] = session
         for reply_fields in (
             {"reply_to_message": SimpleNamespace(message_id=321)},
+            {"reply_to_message": None},
             {"external_reply": SimpleNamespace(message_id=321)},
         ):
             with self.subTest(reply_fields=reply_fields):
@@ -170,14 +175,14 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
                 )
                 deliver = AsyncMock()
                 notify = AsyncMock()
-                with patch.object(app, "consume_admin_session", AsyncMock(return_value=False)), \
-                     patch.object(app, "moderation_chat_id", return_value=-100222), \
-                     patch.object(app, "deliver_group_reply", deliver), \
+                with patch.object(app, "consume_admin_session", AsyncMock(return_value=False)), \\
+                     patch.object(app, "moderation_chat_id", return_value=-100222), \\
+                     patch.object(app, "deliver_group_reply", deliver), \\
                      patch.object(app, "safe_answer", notify):
                     await app.group_reply_handler(message, object())
                 deliver.assert_not_awaited()
                 notify.assert_awaited_once()
-                self.assertIn("Reply отключён", notify.await_args.args[1])
+                self.assertIn("именно на сообщение-подсказку", notify.await_args.args[1])
                 self.assertIn(999, app.reply_sessions)
 
     async def test_message_without_active_button_session_is_ignored(self):
