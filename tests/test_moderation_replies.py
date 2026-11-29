@@ -1,10 +1,13 @@
 """Regression tests for button-only moderator replies."""
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import main as app
+from storage import Storage
 
 
 def actions(markup):
@@ -27,6 +30,26 @@ class ReplyButtonKeyboardTests(unittest.TestCase):
                     self.assertIn("mod:status:42", actions(markup))
                     self.assertNotIn("mod:yes:42", actions(markup))
                     self.assertNotIn("mod:no:42", actions(markup))
+
+
+    def test_cleanup_version_resets_processed_cards_for_keyboard_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Storage(str(Path(tmp) / "test.sqlite3"))
+            try:
+                sub_id, _ = db.add(
+                    user_id=7, full_name="User", username=None,
+                    message_id=88, album_key=None,
+                )
+                self.assertTrue(db.move(sub_id, "collecting", "notifying"))
+                db.set_card_pending(sub_id, 321)
+                self.assertTrue(db.move(sub_id, "pending", "rejected"))
+                db.mark_keyboard_cleaned(sub_id)
+                self.assertEqual(db.get(sub_id)["keyboard_cleaned"], 1)
+                db.prepare_keyboard_cleanup_version("5")
+                self.assertEqual(db.get(sub_id)["keyboard_cleaned"], 0)
+                self.assertIn(sub_id, [row["id"] for row in db.cards_needing_keyboard_cleanup()])
+            finally:
+                db.close()
 
 
 class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
@@ -174,6 +197,42 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(999, app.reply_sessions)
         edit_prompt.assert_awaited_once()
         self.assertIn("Время ответа истекло", edit_prompt.await_args.args[3])
+
+
+    async def test_private_reply_falls_back_when_original_message_was_deleted(self):
+        from aiogram.exceptions import TelegramBadRequest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = Storage(str(Path(tmp) / "reply-delivery.sqlite3"))
+            try:
+                sub_id, _ = storage.add(
+                    user_id=731, full_name="Sender", username=None,
+                    message_id=71, album_key=None, content_type="text",
+                    content_text="Sample",
+                )
+                message = SimpleNamespace(
+                    text="Привет",
+                    chat=SimpleNamespace(id=-100222),
+                    message_id=801,
+                )
+                bot = SimpleNamespace()
+                send = AsyncMock(side_effect=[
+                    TelegramBadRequest(
+                        method=SimpleNamespace(__str__=lambda self: "sendMessage"),
+                        message="Bad Request: message to be replied not found",
+                    ),
+                    SimpleNamespace(message_id=300),
+                ])
+                with patch.object(app, "db", storage), \\
+                     patch.object(app, "safe_bot_send_message", send):
+                    await app.deliver_group_reply(
+                        bot, message, {"user_id": 731, "sub_id": sub_id},
+                    )
+                self.assertEqual(send.await_count, 2)
+                self.assertIn("reply_parameters", send.await_args_list[0].kwargs)
+                self.assertNotIn("reply_parameters", send.await_args_list[1].kwargs)
+            finally:
+                storage.close()
 
 
 if __name__ == "__main__":
