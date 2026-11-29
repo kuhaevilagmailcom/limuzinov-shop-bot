@@ -223,8 +223,10 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
                     ),
                     SimpleNamespace(message_id=300),
                 ])
-                with patch.object(app, "db", storage), \\
-                     patch.object(app, "safe_bot_send_message", send):
+                with (
+                    patch.object(app, "db", storage),
+                    patch.object(app, "safe_bot_send_message", send),
+                ):
                     await app.deliver_group_reply(
                         bot, message, {"user_id": 731, "sub_id": sub_id},
                     )
