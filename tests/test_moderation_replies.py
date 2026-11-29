@@ -65,9 +65,11 @@ class ReplyButtonFlowTests(unittest.IsolatedAsyncioTestCase):
         }
         edit = AsyncMock()
         fake_db = SimpleNamespace(moderation_message_ids=lambda _id: [321, 322])
-        with patch.object(app, "db", fake_db), \\
-             patch.object(app, "moderation_chat_id", return_value=-100222), \\
-             patch.object(app, "safe_edit_reply_markup", edit):
+        with (
+            patch.object(app, "db", fake_db),
+            patch.object(app, "moderation_chat_id", return_value=-100222),
+            patch.object(app, "safe_edit_reply_markup", edit),
+        ):
             for status in ("published", "rejected"):
                 with self.subTest(status=status):
                     edit.reset_mock()
