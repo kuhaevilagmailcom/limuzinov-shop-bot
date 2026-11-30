@@ -1,5 +1,6 @@
 const TIMEOUT_MS = 4500;
 const CACHE_MS = 30000;
+const MAX_STALE_MS = 15 * 60 * 1000;
 const MAX_RESPONSE = 2 * 1024 * 1024;
 
 const portalsUrl = new URL("https://portal-market.com/api/nfts/search");
@@ -28,7 +29,7 @@ function priceInNanoUnits(value, nano = false) {
   return amount > 0n ? String(amount) : null;
 }
 
-function gift(market, id, title, number, price, attributes, slug = "") {
+function gift(market, id, title, number, price, attributes, slug = "", listed = "", animated = false) {
   const itemId = String(id ?? "");
   const collection = text(title);
   const serial = Number(number);
@@ -36,11 +37,14 @@ function gift(market, id, title, number, price, attributes, slug = "") {
       !Number.isSafeInteger(serial) || serial <= 0) return null;
   const safeSlug = /^[A-Za-z][A-Za-z0-9]*-\d{1,12}$/.test(slug) ? slug.toLowerCase() : "";
   const base = marketLinks[market];
+  const date = typeof listed === "string" ? Date.parse(listed) : NaN;
   const href = market === "portals" ? `${base}?startapp=gift_${itemId}` :
     market === "tonnel" ? `${base}/gift?startapp=${itemId}` : base;
   return {
     market, itemId, collection, serial, nanoAmount: price,
     currency: market === "portals" ? "GRAM" : "TON", attributes, href,
+    slug: safeSlug || null, listedAt: Number.isFinite(date) ? date : null,
+    animated: Boolean(safeSlug && animated),
     image: safeSlug ? `https://nft.fragment.com/gift/${safeSlug}.large.jpg` : null,
   };
 }
@@ -52,7 +56,7 @@ function portalsGift(row) {
     type => [type, text(attrs.find(attr => attr?.type === type)?.value)],
   ));
   return gift("portals", row.id, row.name, row.external_collection_number,
-    priceInNanoUnits(row.price), attributes, row.tg_id);
+    priceInNanoUnits(row.price), attributes, row.tg_id, row.listed_at, row.has_animation === true);
 }
 
 function mrktGift(row) {
@@ -120,6 +124,7 @@ export function createExternalMarkets({ portalsToken = "", mrktToken = "", fetch
   ];
   let cached;
   let inFlight;
+  const recent = new Map();
   async function refresh() {
     const markets = await Promise.all(sources.map(async ([id, load, normalize]) => {
       const base = { id, href: marketLinks[id], items: [] };
@@ -127,9 +132,17 @@ export function createExternalMarkets({ portalsToken = "", mrktToken = "", fetch
       try {
         const rows = await load();
         if (!Array.isArray(rows)) throw Error("Invalid source schema");
-        const items = rows.slice(0, 100).map(normalize).filter(Boolean);
-        return { ...base, status: "available", items, checkedAt: now() };
+        const normalized = rows.slice(0, 100).map(normalize).filter(Boolean);
+        const items = [...new Map(normalized.map(item => [item.itemId, item])).values()];
+        if (rows.length && !items.length) throw Error("No valid listings in upstream response");
+        const snapshot = { ...base, status: "available", items, checkedAt: now() };
+        recent.set(id, snapshot);
+        return snapshot;
       } catch {
+        const last = recent.get(id);
+        if (last && now() - last.checkedAt <= MAX_STALE_MS)
+          return { ...last, status: "stale" };
+        recent.delete(id);
         return { ...base, status: "unavailable" };
       }
     }));

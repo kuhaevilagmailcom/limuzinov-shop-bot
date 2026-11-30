@@ -3,32 +3,64 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#101010">
-    <title>Внешние площадки · MINION MARKET</title>
+    <meta name="theme-color" content="#11110f">
+    <title>Minion Market — коллекционные подарки</title>
     <link rel="icon" href="/logo.svg">
     <link rel="stylesheet" href="/markets.css">
     <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
     <script src="/markets.js" defer></script>
   </head>
   <body>
-    <main class="catalog">
-      <header class="top">
-        <a href="/" class="brand"><img src="/logo.svg" alt=""> MINION MARKET</a>
-        <button id="refresh" type="button">Обновить</button>
-      </header>
-      <h1>Подарки на площадках</h1>
-      <p class="lede">Свежие предложения. Оплата и передача подарка проходят на выбранной площадке.</p>
-      <section id="sources" aria-label="Площадки"></section>
-      <div class="filters">
-        <input id="query" type="search" maxlength="120" aria-label="Поиск по предложениям" placeholder="Коллекция, модель или номер">
-        <select id="sort" aria-label="Сортировка">
-          <option value="recent">По площадкам</option>
-          <option value="cheapest">Дешевле в каждой валюте</option>
-          <option value="expensive">Дороже в каждой валюте</option>
-        </select>
+    <header class="mast">
+      <div class="frame mast-inner">
+        <a href="/" class="brand"><img src="/logo.svg" alt="" width="39" height="39"><span>Minion<strong>Market</strong></span></a>
+        <nav class="tabs" aria-label="Основная навигация">
+          <a href="#catalog" id="catalog-tab" aria-current="page"><svg class="icon" aria-hidden="true"><use href="/market-icons.svg#market"/></svg>Маркет</a>
+          <button id="saved-tab" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/market-icons.svg#heart"/></svg>Избранное</button>
+          <a href="/account?startapp=inventory" id="account"><svg class="icon" aria-hidden="true"><use href="/market-icons.svg#gifts"/></svg>Мои подарки</a>
+        </nav>
+        <button id="refresh" class="quiet" type="button" title="Обновить лоты" aria-label="Обновить лоты"><svg class="icon" aria-hidden="true"><use href="/market-icons.svg#refresh"/></svg></button>
       </div>
-      <p id="status" role="status"></p>
-      <section id="gifts" aria-label="Лоты"></section>
+    </header>
+    <main class="frame">
+      <section id="hero" class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">Подарки<br>Telegram</h1>
+          <p>Коллекционные лоты с Portals, MRKT и Tonnel.</p>
+          <a class="primary" href="#catalog">Смотреть лоты <svg class="icon" aria-hidden="true"><use href="/market-icons.svg#arrow-right"/></svg></a>
+        </div>
+        <div id="hero-art" class="hero-art"><img class="hero-logo" src="/logo.svg" alt=""></div>
+      </section>
+      <div class="market-layout" id="catalog">
+        <aside class="side">
+          <h2>Площадки</h2>
+          <section id="sources" aria-label="Фильтр по площадке"></section>
+        </aside>
+        <section class="catalog" aria-labelledby="catalog-title">
+          <div class="section-head"><h2 id="catalog-title">Все лоты</h2><span id="count"></span></div>
+          <div class="toolbar">
+            <label class="search"><svg class="icon" aria-hidden="true"><use href="/market-icons.svg#search"/></svg><input id="query" type="search" maxlength="120" aria-label="Поиск лота" placeholder="Коллекция, модель, #номер"></label>
+            <select id="sort" aria-label="Сортировка">
+              <option value="recent">Сначала новые</option>
+              <option value="cheapest">Сначала дешевле</option>
+              <option value="expensive">Сначала дороже</option>
+            </select>
+            <button id="filters-toggle" type="button" aria-expanded="false" aria-controls="filters"><svg class="icon" aria-hidden="true"><use href="/market-icons.svg#sliders"/></svg>Фильтры</button>
+          </div>
+          <div id="filters" class="filters" hidden>
+            <label>Коллекция<select id="collection"><option value="">Все</option></select></label>
+            <label>Модель<select id="model"><option value="">Все</option></select></label>
+            <label>Фон<select id="backdrop"><option value="">Все</option></select></label>
+            <label>Узор<select id="symbol"><option value="">Все</option></select></label>
+            <label>Валюта<select id="currency"><option value="">Все</option><option>GRAM</option><option>TON</option></select></label>
+            <button type="button" id="reset">Сбросить</button>
+          </div>
+          <p id="status" class="notice" role="status">Загружаем лоты…</p>
+          <section id="gifts" aria-label="Предложения"></section>
+          <button id="more" type="button" hidden>Показать ещё</button>
+        </section>
+      </div>
     </main>
+    <dialog id="lot" aria-labelledby="lot-title"></dialog>
   </body>
 </html>

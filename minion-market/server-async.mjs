@@ -160,13 +160,14 @@ function admin(u) {
 const files = {
   "/": "index.html",
   "/admin": "index.html",
+  "/account": "index.html",
   "/markets": "markets.html",
   "/markets.js": "markets.js",
   "/markets.css": "markets.css",
   "/app.js": "app.js",
   "/style.css": "style.css",
   "/logo.svg": "logo.svg",
-  "/beta.js": "beta.js",
+  "/market-icons.svg": "market-icons.svg",
 };
 const mime = {
   html: "text/html; charset=utf-8",
@@ -223,10 +224,24 @@ const server = http.createServer(async (q, r) => {
   );
   r.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   try {
-    const path = new URL(q.url, "http://localhost").pathname,
+    const requestUrl = new URL(q.url, "http://localhost"),
+      path = requestUrl.pathname,
       method = q.method;
-    if (method === "GET" && files[path]) {
-      const f = files[path];
+    if (method === "GET" && path === "/gift-player.js") {
+      const library = new URL("node_modules/lottie-web/", import.meta.url);
+      try {
+        const license = readFileSync(new URL("LICENSE.md", library), "utf8");
+        const player = readFileSync(new URL("build/player/lottie_light_canvas.min.js", library));
+        r.writeHead(200, { "Content-Type": mime.js, "Cache-Control": "public, max-age=86400" });
+        return r.end(Buffer.concat([Buffer.from(`/*\n${license}\n*/\n`), player]));
+      } catch {
+        return json(r, 404, { error: "Анимация недоступна" });
+      }
+    }
+    if (method === "GET" && Object.hasOwn(files, path)) {
+      const section = requestUrl.searchParams.get("startapp");
+      const marketplaceHome = path === "/" && !demo && (!section || section === "market");
+      const f = marketplaceHome ? "markets.html" : files[path];
       r.writeHead(200, { "Content-Type": mime[f.split(".").at(-1)] });
       return r.end(readFileSync(new URL("public/" + f, import.meta.url)));
     }

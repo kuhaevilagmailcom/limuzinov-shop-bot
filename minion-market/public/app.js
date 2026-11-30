@@ -44,8 +44,18 @@ const state = {
   giveaways: [],
   me: null,
   config: { demo: true },
-  token: sessionStorage.getItem("mm-session") || "",
+  token: readSession(),
 };
+function readSession() {
+  try { return sessionStorage.getItem("mm-session") || ""; } catch { return ""; }
+}
+function rememberSession(token) {
+  state.token = token;
+  try {
+    if (token) sessionStorage.setItem("mm-session", token);
+    else sessionStorage.removeItem("mm-session");
+  } catch {}
+}
 const cur = () =>
   `${state.config.demo ? "TEST " : ""}${state.config.currency || "GRAM"}`;
 let tonUI;
@@ -111,44 +121,39 @@ async function api(path, options = {}) {
       ...options.headers,
     },
   });
-  const data = await res.json();
-  if (!res.ok) throw Error(data.error || "Ошибка сервера");
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data === null) {
+    const error = Error(data?.error || "Сервис временно недоступен");
+    error.status = res.status;
+    throw error;
+  }
   return data;
 }
 async function reload() {
-  [
-    state.market,
-    state.activity,
-    state.orderbook,
-    state.bundles,
-    state.analytics,
-  ] = await Promise.all([
-    api("market"),
-    api("activity"),
-    api("orderbook"),
-    api("bundles"),
-    api("analytics"),
-  ]);
-  if (state.token) {
-    try {
-      const [collectibles, giveaways] = await Promise.all([
-        api("collectibles"),
-        api("giveaways"),
-      ]);
-      state.collectibles = collectibles.items || [];
-      state.giveaways = giveaways.items || [];
-    } catch {
-      state.collectibles = [];
-      state.giveaways = [];
-    }
-  }
+  const resources = ["market", "activity", "orderbook", "bundles", "analytics"];
+  const results = await Promise.allSettled(resources.map(name => api(name)));
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") state[resources[index]] = result.value;
+  });
   if (state.token) {
     try {
       state.me = await api("state");
+      state.accountError = "";
     } catch (e) {
-      state.token = "";
-      state.me = null;
-      sessionStorage.removeItem("mm-session");
+      if (e.status === 401) {
+        rememberSession("");
+        state.me = null;
+        state.accountError = "";
+      } else if (!state.me) {
+        state.accountError = e.message;
+      }
+    }
+    if (state.token) {
+      const accountResources = ["collectibles", "giveaways"];
+      const accountResults = await Promise.allSettled(accountResources.map(name => api(name)));
+      accountResults.forEach((result, index) => {
+        if (result.status === "fulfilled") state[accountResources[index]] = result.value.items || [];
+      });
     }
   }
 }
@@ -288,6 +293,7 @@ function offersContent() {
   return `<div class="panel"><h3>Мои предложения</h3>${(state.me?.offers || []).map((o) => `<div class="row"><div><b>${esc(o.collection)} #${esc(o.number)}</b><div class="muted">${esc(o.status)} · ${fmt(o.price)} ${cur()}</div></div>${o.status === "active" ? (o.buyer === state.me.user.id ? btn("Отменить", "cancel", o.id) : btn("Принять", "accept", o.id, "accent")) : ""}</div>`).join("") || empty("Нет предложений", "Создайте оффер на понравившийся подарок")}</div>`;
 }
 function page() {
+  if (!state.config.demo && state.page === "inventory") return liveInventory();
   if (state.page === "market") return marketContent();
   if (state.page === "activity")
     return `<div class="hero"><div><h1>Активность</h1><div class="muted">Последние операции маркета</div></div>${btn("Обновить", "refresh")}</div><div class="panel">${state.activity.map((a) => `<div class="row"><div><b>${esc(a.collection)} #${esc(a.number)}</b><div class="muted">${{ listed: "Выставлен", sold: "Продан", price_changed: "Цена изменена", delisted: "Снят" }[a.type] || esc(a.type)} · ${new Date(Number(a.created)).toLocaleString("ru")}</div></div><b>${fmt(a.price)} ${cur()}</b></div>`).join("") || empty("Нет операций")}</div>`;
@@ -304,6 +310,42 @@ function page() {
       )}</div>${state.giveaways.length ? "" : empty("Активных розыгрышей нет", "Создать бесплатный розыгрыш можно только из незанятого подарка в своём инвентаре.")}`;
   return `<div class="hero"><div><h1>Профиль</h1><div class="muted">${esc(state.me?.user.name || "Гость")}</div></div></div><div class="panel"><div class="muted">Торговый баланс</div><div class="metric">${fmt(state.me?.balance.available || "0")} ${cur()}</div><p class="muted">В резерве: ${fmt(state.me?.balance.reserved || "0")} ${cur()}</p>${btn("Управление балансом", "wallet", "", "accent")}</div><div class="panel">${state.config.demo ? `<div class="row"><b>Тестовый аккаунт</b>${btn("Сменить", "demo-switch")}</div>` : ""}<div class="row"><b>TON Connect</b>${btn("Кошелёк", "connect")}</div><div class="row"><b>Избранное</b>${btn("Открыть", "favorites")}</div><div class="row"><b>Поддержка</b>${btn("Написать", "support")}</div><div class="row"><b>Админ-панель</b><a href="/admin">Открыть →</a></div></div><div class="panel"><h3>Уведомления</h3>${(state.me?.notifications || []).map((n) => `<div class="row">${esc(n.message)}</div>`).join("") || '<div class="muted">Нет уведомлений</div>'}</div>`;
 }
+function liveInventory() {
+  const recent = state.businessGifts?.previous || [];
+  const gifts = state.businessGifts?.items || [];
+  const account = state.me ? `<p class="muted">${esc(state.me.user.name)}</p>` : "";
+  let content;
+  if (!state.me && state.accountError) {
+    content = empty("Не удалось загрузить профиль", esc(state.accountError));
+  } else if (!state.me) {
+    content = empty("Откройте Mini App через Telegram", "В личном чате с ботом отправьте /market, затем откройте «Мои подарки».");
+  } else if (!state.businessGifts) {
+    content = empty(state.businessGiftError ? "Инвентарь недоступен" : "Загрузка подарков…",
+      state.businessGiftError ? esc(state.businessGiftError) : "");
+  } else if (!gifts.length) {
+    content = empty("В Telegram Business пока нет коллекционных подарков");
+  } else {
+    content = `<div class="grid">${gifts.map(gift => `<article class="gift live-item">
+      <img src="https://nft.fragment.com/gift/${encodeURIComponent(gift.slug.toLowerCase())}.large.jpg" alt="" loading="lazy">
+      <div class="info"><div class="name">${esc(gift.collection)} #${esc(gift.number)}</div>
+      <a href="https://t.me/nft/${encodeURIComponent(gift.slug)}" target="_blank" rel="noopener noreferrer">Открыть подарок</a></div></article>`).join("")}</div>`;
+  }
+  return `<section class="account-hero"><div><h1>Мои подарки</h1>${account}</div>${state.me || state.accountError ? btn("Обновить", "business-refresh") : ""}</section>
+  ${content}
+  ${gifts.some(gift => gift.transferStars !== null) ? `<div class="account-actions">${btn("Передать подарок", "telegram-gifts", "", "accent")}</div>` : ""}
+  ${recent.length ? `<div class="panel"><h2>Последние передачи</h2>${recent.map(item =>
+    `<div class="row"><span>${esc(item.slug)} · ID ${esc(item.recipient)}</span><span>${telegramTransferStatus(item.status)}</span></div>`).join("")}</div>` : ""}`;
+}
+async function refreshBusinessGifts() {
+  if (state.config.demo || !state.me || state.page !== "inventory") return;
+  try {
+    state.businessGifts = await api("telegram-gifts/inventory");
+    state.businessGiftError = "";
+  } catch (error) {
+    state.businessGifts = null;
+    state.businessGiftError = error.message;
+  }
+}
 function render() {
   if (location.pathname === "/admin") return renderAdmin();
   app.innerHTML = `<div class="shell"><header class="top"><div class="brand"><img src="/logo.svg" alt=""><div>MINION<small>MARKET</small></div></div><div class="actions">${btn(fmt(state.me?.balance.available || "0") + " " + cur() + " " + uiIcon("plus"), "wallet", "", "balance")}${btn(uiIcon("cart") + `<span>${state.cart.size}</span>`, "cart", "", "balance cart-button")}</div></header><div class="banner"><span><b class="tag">${state.config.demo ? "DEMO" : "RESTRICTED"}</b> · ${state.config.demo ? "Тестовые подарки и средства. Не реальные NFT." : "Реальные операции отключены."}</span></div>${page()}</div><nav class="nav">${[
@@ -318,9 +360,22 @@ function render() {
         `<button data-action="nav" data-id="${n}" class="${state.page === n ? "active" : ""}">${icon(n)}${label}</button>`,
     )
     .join("")}</nav>`;
-  if (state.page === "inventory" && !state.config.demo && state.token) {
-    app.querySelector(".banner").insertAdjacentHTML("afterend",
-      `<div class="panel">${btn("Подарки Telegram и передачи", "telegram-gifts", "", "accent")}</div>`);
+  if (!state.config.demo) {
+    app.classList.add("account-view");
+    const banner = app.querySelector(".banner");
+    banner.hidden = true;
+    const top = app.querySelector(".top");
+    top.querySelector(".brand").innerHTML = '<a class="account-brand" href="/markets"><img src="/logo.svg" alt=""> <span>Minion <strong>Market</strong></span></a>';
+    top.querySelector(".actions").innerHTML = '<a class="account-market" href="/markets">К лотам</a>';
+    const nav = app.querySelector(".nav");
+    const actionIcon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="/market-icons.svg#${name}"/></svg>`;
+    nav.querySelector('[data-id="market"]').outerHTML = '<a class="account-nav-link" href="/markets">' + actionIcon("market") + 'Маркет</a>';
+    const accountIcons = { activity: "activity", inventory: "gifts", giveaways: "sparkle", profile: "profile" };
+    for (const [page, name] of Object.entries(accountIcons)) {
+      const control = nav.querySelector(`[data-id="${page}"]`);
+      control.querySelector("svg").outerHTML = actionIcon(name);
+      if (state.page === page) control.setAttribute("aria-current", "page");
+    }
   }
   $("#search")?.addEventListener("input", (e) => {
     state.query = e.target.value;
@@ -374,7 +429,7 @@ async function renderAdmin() {
 }
 const findGift = (id) =>
   state.market.find((g) => g.id === id) ||
-  state.me?.inventory.find((g) => g.id === id);
+  state.me?.inventory?.find((g) => g.id === id);
 async function mutate(a, b) {
   const out = await api("action/" + a, {
     method: "POST",
@@ -814,6 +869,11 @@ document.addEventListener("click", async (e) => {
         state.scrolls[state.page] = scrollY;
         state.page = id;
         render();
+        if (!state.config.demo && id === "inventory") {
+          busy = true;
+          await refreshBusinessGifts();
+          render();
+        }
         scrollTo(0, state.scrolls[id] || 0);
         break;
       case "tab":
@@ -988,6 +1048,12 @@ document.addEventListener("click", async (e) => {
           ${history ? "<h3>Последние передачи</h3>" + history : ""}</div>`);
         break;
       }
+      case "business-refresh":
+        busy = true;
+        await reload();
+        await refreshBusinessGifts();
+        render();
+        break;
       case "telegram-transfer-quote": {
         const quote = await api("telegram-gifts/quote", {
           method: "POST",
@@ -1012,6 +1078,8 @@ document.addEventListener("click", async (e) => {
             method: "POST", body: JSON.stringify({ id }),
           });
           show("Статус передачи", `<div class="detail"><p>${telegramTransferStatus(result.status)}</p>${btn("К подаркам", "telegram-gifts")}</div>`);
+          await refreshBusinessGifts();
+          render();
         } finally {
           busy = false;
           el.disabled = false;
@@ -1106,7 +1174,8 @@ document.addEventListener("click", async (e) => {
 });
 async function init() {
   try {
-    const startRoute = new URLSearchParams(location.search).get("startapp");
+    const startRoute = new URLSearchParams(location.search).get("startapp") ||
+      (location.pathname === "/account" ? "inventory" : "market");
     if (["market", "inventory", "giveaways", "profile"].includes(startRoute))
       state.page = startRoute;
     for (let i = 0; i < 20 && !window.Telegram?.WebApp; i++)
@@ -1126,27 +1195,35 @@ async function init() {
             state.config.demo ? { demo: true } : { initData },
           ),
         });
-        state.token = result.token;
-        sessionStorage.setItem("mm-session", state.token);
+        rememberSession(result.token);
         await reload();
       }
     }
+    await refreshBusinessGifts();
     render();
+    return true;
   } catch (e) {
-    app.innerHTML = empty("Не удалось запустить маркет", esc(e.message));
+    app.innerHTML = `<div class="shell account-offline">${empty("Не удалось открыть Minion Market", esc(e.message))}<p><a href="/markets">Открыть каталог</a></p><button id="retry-start">Повторить</button></div>`;
+    $("#retry-start").addEventListener("click", () => location.reload());
+    return false;
   }
 }
-init();
-const feed = new EventSource("/api/v1/stream");
-let firstFeed = true;
-feed.addEventListener("market", async () => {
-  if (firstFeed) {
-    firstFeed = false;
-    return;
-  }
-  if (busy || modal.open || document.activeElement?.id === "search") return;
-  try {
-    await reload();
-    render();
-  } catch {}
+init().then(ready => {
+  if (!ready || !state.config.demo) return;
+  const feed = new EventSource("/api/v1/stream");
+  let firstFeed = true;
+  let updating = false;
+  feed.addEventListener("market", async () => {
+    if (firstFeed) {
+      firstFeed = false;
+      return;
+    }
+    if (updating || busy || modal.open || document.activeElement?.id === "search") return;
+    updating = true;
+    try {
+      await reload();
+      render();
+    } catch {} finally { updating = false; }
+  });
+  window.addEventListener("pagehide", () => feed.close(), { once: true });
 });

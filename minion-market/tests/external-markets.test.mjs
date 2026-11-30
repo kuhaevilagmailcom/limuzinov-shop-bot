@@ -81,3 +81,26 @@ test("shares concurrent requests and refreshes expired snapshots", async () => {
   await load();
   assert.equal(requests, 4);
 });
+
+test("retains a short-lived labelled snapshot across an outage and drops it when too old", async () => {
+  let time = 0;
+  let fail = false;
+  const load = createExternalMarkets({
+    now: () => time,
+    fetcher: async url => {
+      if (!String(url).includes("portal-market")) return Response.json([]);
+      return fail ? new Response("down", { status: 503 }) : Response.json({ results: [fixture, fixture] });
+    },
+  });
+  const read = async () => (await load()).markets[0];
+  assert.equal((await read()).items.length, 1);
+  fail = true;
+  time = 31000;
+  const stale = await read();
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.checkedAt, 0);
+  assert.equal(stale.items.length, 1);
+  time = 16 * 60 * 1000;
+  assert.equal((await read()).status, "unavailable");
+  assert.equal((await read()).items.length, 0);
+});

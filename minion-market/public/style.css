@@ -817,3 +817,23 @@ input:focus-visible {
   font-weight: 650;
   text-underline-offset: 4px;
 }
+
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid #ffd429; outline-offset: 3px; }
+.account-brand { display: inline-flex; align-items: center; gap: 9px; color: #faf8ed; text-decoration: none; white-space: nowrap; }
+.account-brand strong { color: #ffd429; }
+.account-market { min-height: 44px; display: inline-flex; align-items: center; padding: 0 13px; border: 1px solid #53471f; border-radius: 10px; color: #ffd429; text-decoration: none; }
+.account-hero { display: flex; justify-content: space-between; gap: 12px; align-items: end; margin: 0 0 16px; padding: 20px; border-radius: 17px; border: 1px solid #423b23; background: #202017; }
+.account-hero h1 { font-size: clamp(27px, 6vw, 48px); letter-spacing: -.057em; margin: 0; }
+.account-hero p { margin: 6px 0 0; }
+.account-nav-link { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; color: var(--muted); text-decoration: none; font-size: 11px; }
+.live-item > img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #2d281b; }
+.live-item .info a { display: inline-block; font-size: 12px; padding: 8px 0 2px; }
+.account-actions { margin: 16px 0; }
+.account-offline { text-align: center; padding-top: 30px; }
+.account-view .account-hero { background: radial-gradient(ellipse at 100% 20%, #343023, #1b1b1d 65%); border-color: #ffffff20; }
+.account-view .nav { border-radius: 23px; background: #242427e8; border: 1px solid #ffffff24; backdrop-filter: saturate(150%) blur(20px); box-shadow: 0 8px 25px #0007; }
+.account-view .nav button[aria-current] { color: var(--yellow); background: #33332e; border-radius: 15px; }
+@media (max-width: 550px) {
+  .account-view .nav { width: calc(100% - 20px); bottom: max(9px, env(safe-area-inset-bottom)); }
+}
