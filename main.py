@@ -33,7 +33,9 @@ from aiogram.types import (
     KeyboardButton,
     ReplyKeyboardMarkup,
     MenuButtonCommands,
+    MenuButtonWebApp,
     Message,
+    WebAppInfo,
     MessageEntity,
     ReplyParameters,
     ReplyKeyboardRemove,
@@ -55,10 +57,12 @@ from payments import (
     list_payments as list_rollypay_payments,
 )
 from post_lookup import InvalidPostLink, parse_post_link, publication_text_fingerprint
+from minion_market.bot.router import router as minion_market_router
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+MINION_MARKET_WEBAPP_URL = os.getenv("MINION_MARKET_WEBAPP_URL", "").strip()
 MINION_MARKET_URL = os.getenv("MINION_MARKET_URL", "").strip()
 DB_PATH = resolve_database_path(
     ROOT,
@@ -1096,6 +1100,7 @@ async def configure_commands(bot: Bot) -> None:
 
     start_command = [
         BotCommand(command="start", description="Отправить предложение"),
+        BotCommand(command="market", description="Открыть MINION MARKET"),
         BotCommand(command="deletepost", description="Удалить пост по ссылке или пересылке"),
         BotCommand(command="who", description="Узнать автора по ссылке"),
         BotCommand(command="cancel", description="Отменить выбор действия"),
@@ -1118,7 +1123,15 @@ async def configure_commands(bot: Bot) -> None:
             logger.warning("Could not set moderation-group commands: %s", exc)
 
     try:
-        await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        if MINION_MARKET_WEBAPP_URL.startswith("https://"):
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="Market",
+                    web_app=WebAppInfo(url=MINION_MARKET_WEBAPP_URL),
+                )
+            )
+        else:
+            await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
     except TelegramAPIError as exc:
         logger.warning("Could not reset bot menu button: %s", exc)
 
@@ -3455,6 +3468,7 @@ async def main() -> None:
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
     dp = Dispatcher()
     dp.include_router(router)
+    dp.include_router(minion_market_router)
 
     try:
         await bot.delete_webhook(drop_pending_updates=False)
