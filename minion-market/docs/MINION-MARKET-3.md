@@ -7,7 +7,7 @@
 ## Запуск
 
 1. В папке `minion-market` установите зависимости через `npm ci`. Используйте Node.js 22.13 или новее. В конфигурации хостинга задайте `APP_ENV=restricted`, `APP_URL` с публичным HTTPS-адресом и `DB_PATH` на сохраняемом томе. Запустите `npm start` или соберите приложенный Dockerfile.
-2. В конфигурации `limuzinov-shop-bot` задайте `MINION_MARKET_URL=https://<ваш-домен>/` и перезапустите существующий процесс бота. Команда `/market` откроет Mini App в личном чате. Публичная витрина находится на `/markets`.
+2. В конфигурации `limuzinov-shop-bot` задайте `MINION_MARKET_URL=https://<ваш-домен>/` и перезапустите существующий процесс бота. Также поддерживается `MINION_MARKET_WEBAPP_URL`, если основной параметр пуст. Команда `/market` и меню откроют один и тот же адрес. Публичная витрина находится на `/markets`.
 3. Для авторизации в MINION MARKET через того же бота настройте `TELEGRAM_BOT_TOKEN` в конфигурации сервера и оставьте `TELEGRAM_MANAGE_WEBHOOK=false`. Обработку обновлений сохранит бот модерации. Для отдельного бота используйте его токен, `TELEGRAM_MANAGE_WEBHOOK=true` и `TELEGRAM_WEBHOOK_SECRET`.
 4. Для официального каталога [Portals Partners API](https://docs.portals.tg/developers/api/get-nfts-search) задайте `PORTALS_PARTNER_TOKEN`. Без него используется публичный каталог. `MRKT_API_TOKEN` используется только сервером для запроса к MRKT. Без доступа площадка покажет «Требуется доступ». Tonnel при недоступности каталога показывает отдельный статус.
 

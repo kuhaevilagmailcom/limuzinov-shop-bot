@@ -35,7 +35,6 @@ from aiogram.types import (
     MenuButtonCommands,
     MenuButtonWebApp,
     Message,
-    WebAppInfo,
     MessageEntity,
     ReplyParameters,
     ReplyKeyboardRemove,
@@ -1106,8 +1105,6 @@ async def configure_commands(bot: Bot) -> None:
         BotCommand(command="cancel", description="Отменить выбор действия"),
         BotCommand(command="help", description="Помощь"),
     ]
-    if configured_market_url():
-        start_command.append(BotCommand(command="market", description="Открыть MINION MARKET"))
     await bot.set_my_commands(start_command, scope=BotCommandScopeDefault())
     await bot.set_my_commands(start_command, scope=BotCommandScopeAllPrivateChats())
 
@@ -1123,11 +1120,12 @@ async def configure_commands(bot: Bot) -> None:
             logger.warning("Could not set moderation-group commands: %s", exc)
 
     try:
-        if MINION_MARKET_WEBAPP_URL.startswith("https://"):
+        market_url = configured_market_url()
+        if market_url:
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
-                    text="Market",
-                    web_app=WebAppInfo(url=MINION_MARKET_WEBAPP_URL),
+                    text="Minion Market",
+                    web_app=WebAppInfo(url=market_url),
                 )
             )
         else:
@@ -1856,12 +1854,13 @@ async def consume_admin_session(message: Message, bot: Bot) -> bool:
 
 
 def configured_market_url() -> str | None:
-    if not MINION_MARKET_URL or any(c.isspace() or c == chr(92) for c in MINION_MARKET_URL):
+    candidate = MINION_MARKET_URL or MINION_MARKET_WEBAPP_URL
+    if not candidate or any(c.isspace() or c == chr(92) for c in candidate):
         return None
     try:
-        url = urlsplit(MINION_MARKET_URL)
+        url = urlsplit(candidate)
         if url.scheme == "https" and url.hostname and url.username is None and url.password is None:
-            return MINION_MARKET_URL
+            return candidate
     except ValueError:
         return None
     return None
