@@ -27,6 +27,18 @@ let failure = false;
 let artworkKey = "";
 let playerReady;
 let stopAnimation;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const gridGifts = new Map();
+const gridVisible = new Map();
+const gridPlayers = new Map();
+const gridObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!gridGifts.has(entry.target)) continue;
+    if (entry.intersectionRatio >= .55) gridVisible.set(entry.target, entry.intersectionRatio);
+    else gridVisible.delete(entry.target);
+  }
+  syncGridAnimations();
+}, { threshold: [.55, .85] }) : null;
 let saved = new Set();
 try {
   const value = JSON.parse(localStorage.getItem("minion:saved") || "[]");
@@ -239,57 +251,121 @@ async function vectorAnimation(slug, signal) {
   return data;
 }
 
-function animateButton(gift, art) {
-  const control = element("button", "", "animation-button");
-  control.type = "button";
-  const caption = (name, text) => control.replaceChildren(icon(name), document.createTextNode(text));
-  caption("play", "Воспроизвести анимацию");
-  control.addEventListener("click", async () => {
-    if (stopAnimation) {
-      stopAnimation();
-      return;
-    }
-    const controller = new AbortController();
-    const canvas = element("span", "", "animation-canvas");
-    canvas.setAttribute("aria-hidden", "true");
-    art.append(canvas);
-    let animation;
-    const reset = () => {
-      stopAnimation = null;
-      controller.abort();
-      animation?.destroy();
-      canvas.remove();
-      caption("play", "Воспроизвести анимацию");
-    };
-    stopAnimation = reset;
-    caption("pause", "Остановить");
+function playGift(gift, art, { loop, onComplete, onError }) {
+  const controller = new AbortController();
+  const canvas = element("span", "", "animation-canvas");
+  canvas.setAttribute("aria-hidden", "true");
+  art.append(canvas);
+  let animation;
+  let deadline;
+  const visibility = () => {
+    if (document.hidden) animation?.pause();
+    else if (canvas.classList.contains("ready")) animation?.play();
+  };
+  const stop = () => {
+    controller.abort();
+    clearTimeout(deadline);
+    document.removeEventListener("visibilitychange", visibility);
+    animation?.destroy();
+    canvas.remove();
+  };
+  const fail = () => {
+    if (controller.signal.aborted) return;
+    stop();
+    onError();
+  };
+  deadline = setTimeout(fail, 8000);
+  document.addEventListener("visibilitychange", visibility);
+  (async () => {
     try {
       const [lottie, data] = await Promise.all([
-        player(), vectorAnimation(gift.slug, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])),
+        player(), vectorAnimation(gift.slug, controller.signal),
       ]);
-      if (controller.signal.aborted || !dialog.open) return;
+      if (controller.signal.aborted || !art.isConnected) return;
       animation = lottie.loadAnimation({
-        container: canvas, renderer: "canvas", loop: false, autoplay: false,
+        container: canvas, renderer: "canvas", loop, autoplay: false,
         animationData: data, rendererSettings: { dpr: 1 },
       });
       animation.addEventListener("DOMLoaded", () => {
         if (controller.signal.aborted) return;
+        clearTimeout(deadline);
         canvas.classList.add("ready");
         animation.resize();
-        animation.play();
+        visibility();
       });
-      animation.addEventListener("complete", reset);
-      animation.addEventListener("data_failed", () => {
-        reset();
-        caption("refresh", "Повторить анимацию");
+      animation.addEventListener("complete", () => {
+        stop();
+        onComplete?.();
       });
+      animation.addEventListener("data_failed", fail);
     } catch {
-      if (controller.signal.aborted) return;
-      reset();
-      caption("refresh", "Повторить анимацию");
+      fail();
     }
-  });
-  return control;
+  })();
+  return stop;
+}
+
+function syncGridAnimations() {
+  const targets = !dialog.open && !document.hidden && !reducedMotion.matches
+    ? [...gridVisible].filter(([art]) => !gridGifts.get(art)?.failed)
+      .sort(([a, ratioA], [b, ratioB]) => ratioB - ratioA || a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+      .slice(0, 2).map(([art]) => art)
+    : [];
+  for (const [art, stop] of gridPlayers) {
+    if (targets.includes(art)) continue;
+    stop();
+    gridPlayers.delete(art);
+  }
+  for (const art of targets) {
+    if (gridPlayers.has(art)) continue;
+    const item = gridGifts.get(art);
+    gridPlayers.set(art, playGift(item.gift, art, {
+      loop: true,
+      onError: () => {
+        item.failed = true;
+        gridPlayers.delete(art);
+        syncGridAnimations();
+      },
+    }));
+  }
+}
+
+function resetGridAnimations() {
+  gridObserver?.disconnect();
+  gridVisible.clear();
+  gridGifts.clear();
+  syncGridAnimations();
+}
+
+function lotAnimation(gift, art, display) {
+  const control = element("button", "", "animation-button");
+  control.type = "button";
+  const caption = (name, text) => control.replaceChildren(icon(name), document.createTextNode(text));
+  const reset = () => {
+    stopAnimation?.();
+    stopAnimation = null;
+    caption("play", "Воспроизвести анимацию");
+  };
+  const start = (automatic = false) => {
+    control.hidden = automatic;
+    caption("pause", "Остановить");
+    stopAnimation = playGift(gift, art, {
+      loop: !reducedMotion.matches,
+      onComplete: () => {
+        stopAnimation = null;
+        caption("play", "Воспроизвести анимацию");
+      },
+      onError: () => {
+        stopAnimation = null;
+        control.hidden = false;
+        caption("refresh", "Повторить анимацию");
+      },
+    });
+  };
+  caption("play", "Воспроизвести анимацию");
+  control.addEventListener("click", () => stopAnimation ? reset() : start());
+  display.append(control);
+  if (!reducedMotion.matches) start(true);
 }
 
 function dragHandle() {
@@ -329,6 +405,7 @@ function dragHandle() {
 
 function lot(gift) {
   stopAnimation?.();
+  stopAnimation = null;
   selectionFeedback();
   const head = element("div", "", "lot-head");
   const title = element("h2", gift.collection + " #" + gift.serial);
@@ -360,9 +437,10 @@ function lot(gift) {
   const art = artwork(gift, true);
   const display = element("div", "", "lot-art-wrap");
   display.append(art);
-  if (gift.animated && gift.slug) display.append(animateButton(gift, art));
   dialog.replaceChildren(dragHandle(), head, display, body);
   if (!dialog.open) dialog.showModal();
+  syncGridAnimations();
+  if (gift.animated && gift.slug) lotAnimation(gift, art, display);
 }
 
 function card(gift) {
@@ -377,7 +455,12 @@ function card(gift) {
     element("span", directory[gift.market].name, "venue"));
   copy.append(element("strong", gift.collection, "gift-name"),
     element("span", gift.attributes.model || "Коллекционный подарок", "gift-model"), footer);
-  open.append(artwork(gift), copy);
+  const art = artwork(gift);
+  open.append(art, copy);
+  if (gridObserver && gift.animated && gift.slug) {
+    gridGifts.set(art, { gift, failed: false });
+    gridObserver.observe(art);
+  }
   const heart = element("button", "", "heart");
   heart.type = "button";
   markSaved(gift, heart);
@@ -421,6 +504,7 @@ function drawGifts() {
   }
   $("#catalog-title").textContent = savedOnly ? "Избранное" : picked ? directory[picked].name : "Все лоты";
   $("#count").textContent = items.length ? format.format(items.length) : "";
+  resetGridAnimations();
   $("#gifts").replaceChildren(...items.slice(0, limit).map(card));
   const more = $("#more");
   more.hidden = limit >= items.length;
@@ -504,6 +588,14 @@ for (const link of document.querySelectorAll('a[href="#catalog"]')) {
     $("#catalog").scrollIntoView();
   });
 }
-dialog.addEventListener("close", () => stopAnimation?.());
+dialog.addEventListener("close", () => {
+  if (dialog.open) return;
+  stopAnimation?.();
+  stopAnimation = null;
+  syncGridAnimations();
+});
+document.addEventListener("visibilitychange", syncGridAnimations);
+if (reducedMotion.addEventListener) reducedMotion.addEventListener("change", syncGridAnimations);
+else reducedMotion.addListener?.(syncGridAnimations);
 drawSources();
 load();

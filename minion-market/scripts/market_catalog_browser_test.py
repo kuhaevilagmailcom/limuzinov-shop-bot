@@ -174,17 +174,32 @@ def screenshots(browser, base):
             page.screenshot(path=OUT / f"minion-market-{width}.png")
         if width == 390:
             page.emulate_media(reduced_motion="no-preference")
-            page.locator(".gift-main").first.click()
+            page.locator("#gifts .animation-canvas.ready canvas").first.wait_for(state="visible", timeout=12000)
+            assert page.locator("#gifts .animation-canvas").count() <= 2
+            animated = page.locator("#gifts .gift-main:has(.animation-canvas.ready)").first
+            gift_name = animated.get_attribute("aria-label")
+            assert gift_name
+            page.get_by_role("button", name=gift_name, exact=True).click()
             expect(page.get_by_role("dialog")).to_be_visible()
             expect(page.get_by_role("dialog")).to_have_css("opacity", "1")
+            expect(page.locator("#gifts .animation-canvas")).to_have_count(0)
+            expect(page.get_by_role("button", name="Воспроизвести анимацию")).to_have_count(0)
+            page.locator("#lot .animation-canvas.ready canvas").wait_for(state="visible", timeout=12000)
+            page.wait_for_timeout(300)
             page.screenshot(path=OUT / "minion-lot-390.png")
+            page.keyboard.press("Escape")
+            expect(page.locator("#lot .animation-canvas")).to_have_count(0)
+            page.locator("#gifts .animation-canvas.ready canvas").first.wait_for(state="visible", timeout=12000)
+            page.emulate_media(reduced_motion="reduce")
+            expect(page.locator("#gifts .animation-canvas")).to_have_count(0)
+            page.get_by_role("button", name=gift_name, exact=True).click()
             play = page.get_by_role("button", name="Воспроизвести анимацию")
             expect(play).to_be_visible()
+            expect(page.locator("#lot .animation-canvas")).to_have_count(0)
             play.click()
-            page.locator(".animation-canvas.ready canvas").wait_for(state="visible", timeout=12000)
-            page.wait_for_timeout(300)
+            page.locator("#lot .animation-canvas.ready canvas").wait_for(state="visible", timeout=12000)
             page.keyboard.press("Escape")
-            expect(page.locator(".animation-canvas")).to_have_count(0)
+            expect(page.locator("#lot .animation-canvas")).to_have_count(0)
         page.close()
     assert not errors, errors
 
