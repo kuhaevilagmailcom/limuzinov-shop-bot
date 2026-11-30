@@ -1,0 +1,10 @@
+.env
+/data/
+node_modules/
+*.sqlite*
+artifacts/
+.playwright-cli/
+playwright-report/
+test-results/
+
+/backups/

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#101010">
+    <title>Внешние площадки · MINION MARKET</title>
+    <link rel="icon" href="/logo.svg">
+    <link rel="stylesheet" href="/markets.css">
+    <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+    <script src="/markets.js" defer></script>
+  </head>
+  <body>
+    <main class="catalog">
+      <header class="top">
+        <a href="/" class="brand"><img src="/logo.svg" alt=""> MINION MARKET</a>
+        <button id="refresh" type="button">Обновить</button>
+      </header>
+      <h1>Подарки на площадках</h1>
+      <p class="lede">Свежие предложения. Оплата и передача подарка проходят на выбранной площадке.</p>
+      <section id="sources" aria-label="Площадки"></section>
+      <div class="filters">
+        <input id="query" type="search" maxlength="120" aria-label="Поиск по предложениям" placeholder="Коллекция, модель или номер">
+        <select id="sort" aria-label="Сортировка">
+          <option value="recent">По площадкам</option>
+          <option value="cheapest">Дешевле в каждой валюте</option>
+          <option value="expensive">Дороже в каждой валюте</option>
+        </select>
+      </div>
+      <p id="status" role="status"></p>
+      <section id="gifts" aria-label="Лоты"></section>
+    </main>
+  </body>
+</html>

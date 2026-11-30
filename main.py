@@ -11,6 +11,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -36,6 +37,7 @@ from aiogram.types import (
     MessageEntity,
     ReplyParameters,
     ReplyKeyboardRemove,
+    WebAppInfo,
 )
 try:
     from dotenv import load_dotenv
@@ -57,6 +59,7 @@ from post_lookup import InvalidPostLink, parse_post_link, publication_text_finge
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+MINION_MARKET_URL = os.getenv("MINION_MARKET_URL", "").strip()
 DB_PATH = resolve_database_path(
     ROOT,
     configured_path=os.getenv("DB_PATH", ""),
@@ -1098,6 +1101,8 @@ async def configure_commands(bot: Bot) -> None:
         BotCommand(command="cancel", description="Отменить выбор действия"),
         BotCommand(command="help", description="Помощь"),
     ]
+    if configured_market_url():
+        start_command.append(BotCommand(command="market", description="Открыть MINION MARKET"))
     await bot.set_my_commands(start_command, scope=BotCommandScopeDefault())
     await bot.set_my_commands(start_command, scope=BotCommandScopeAllPrivateChats())
 
@@ -1835,6 +1840,30 @@ async def consume_admin_session(message: Message, bot: Bot) -> bool:
             db.set_giveaway_message(giveaway_id, card.message_id)
             return True
     return True
+
+
+def configured_market_url() -> str | None:
+    if not MINION_MARKET_URL or any(c.isspace() or c == chr(92) for c in MINION_MARKET_URL):
+        return None
+    try:
+        url = urlsplit(MINION_MARKET_URL)
+        if url.scheme == "https" and url.hostname and url.username is None and url.password is None:
+            return MINION_MARKET_URL
+    except ValueError:
+        return None
+    return None
+
+
+@router.message(Command("market"), F.chat.type == "private")
+async def open_minion_market(message: Message) -> None:
+    url = configured_market_url()
+    if not url:
+        await message.answer("MINION MARKET пока недоступен.")
+        return
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Открыть маркет", web_app=WebAppInfo(url=url)),
+    ]])
+    await message.answer("MINION MARKET", reply_markup=keyboard)
 
 
 @router.message(CommandStart(), F.chat.type == "private")

@@ -1,0 +1,10 @@
+.env
+data
+node_modules
+.git
+artifacts
+legacy-python
+tests
+docs
+work
+*.sqlite*
