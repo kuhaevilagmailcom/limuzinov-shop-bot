@@ -643,7 +643,7 @@ class Storage:
 
     def create_removal_payment(self, payment_id: str, order_id: str, submission_id: int,
                                buyer_user_id: int, amount_rub: int, *, action: str = "post_removal") -> None:
-        if action not in {"post_removal", "author_lookup"}:
+        if action not in {"post_removal", "author_lookup", "anonymity"}:
             raise ValueError("Unsupported paid post action")
         with self.conn:
             self.conn.execute(
