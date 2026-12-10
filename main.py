@@ -73,6 +73,7 @@ PUBLIC_SITE_BASE_URL = os.getenv("PUBLIC_SITE_BASE_URL", "https://mgnvpn.ru").rs
 PUBLIC_BOT_USERNAME = os.getenv("PUBLIC_BOT_USERNAME", "PozorMgnBot").strip().lstrip("@")
 DEFAULT_REMOVAL_PRICE_RUB = 100
 DEFAULT_AUTHOR_INFO_PRICE_RUB = 100
+DEFAULT_ANONYMITY_PRICE_RUB = 100
 OWNER_USER_IDS = {8464597898}
 
 POST_ACTION_BUTTONS = {"Удалить пост": "post_removal", "Узнать, кто выложил": "author_lookup"}
@@ -1306,6 +1307,14 @@ def author_info_price_rub() -> int:
         return max(1, min(100000, int(raw)))
     except (TypeError, ValueError):
         return DEFAULT_AUTHOR_INFO_PRICE_RUB
+
+
+def anonymity_price_rub() -> int:
+    raw = db.get_setting("post_anonymity_price_rub") or str(DEFAULT_ANONYMITY_PRICE_RUB)
+    try:
+        return max(1, min(100000, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_ANONYMITY_PRICE_RUB
 
 
 def post_action_title(action: str, submission_id: int) -> str:
