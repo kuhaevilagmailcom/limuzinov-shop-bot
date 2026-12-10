@@ -222,6 +222,18 @@ class Storage:
             );
             CREATE INDEX IF NOT EXISTS removal_payments_pending_idx
                 ON removal_payments(status, created_at);
+            CREATE TABLE IF NOT EXISTS paid_service_payments (
+                payment_id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                service TEXT NOT NULL,
+                amount_rub INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'created',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                paid_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS paid_service_pending_idx
+                ON paid_service_payments(status, created_at);
             CREATE TABLE IF NOT EXISTS post_action_sessions (
                 user_id INTEGER PRIMARY KEY,
                 action TEXT NOT NULL,
@@ -675,6 +687,27 @@ class Storage:
                     "WHERE payment_id=? AND status IN ('paid','paid_duplicate','processing')",
                     (payment_id,),
                 )
+
+    def create_paid_service_payment(self, payment_id: str, order_id: str, user_id: int, service: str, amount_rub: int) -> None:
+        if service != "anonymity":
+            raise ValueError("Unsupported paid service")
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO paid_service_payments(payment_id,order_id,user_id,service,amount_rub) VALUES(?,?,?,?,?)",
+                (payment_id, order_id, int(user_id), service, int(amount_rub)),
+            )
+
+    def pending_paid_service_payments(self) -> list[sqlite3.Row]:
+        return list(self.conn.execute(
+            "SELECT * FROM paid_service_payments WHERE status IN ('created','processing') ORDER BY created_at LIMIT 50"
+        ))
+
+    def set_paid_service_status(self, payment_id: str, status: str) -> None:
+        with self.conn:
+            self.conn.execute(
+                "UPDATE paid_service_payments SET status=?, paid_at=CASE WHEN ? IN ('paid','processing') THEN COALESCE(paid_at,datetime('now')) ELSE paid_at END WHERE payment_id=? AND status NOT IN ('paid','paid_duplicate')",
+                (status[:32], status, payment_id),
+            )
 
     def author_disclosure_enabled(self, user_id: int) -> bool:
         row = self.conn.execute(
