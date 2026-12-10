@@ -2326,7 +2326,7 @@ async def admin_menu_command(message: Message, bot: Bot) -> None:
     if not message.from_user or not await is_moderation_admin(bot, message.from_user.id):
         await message.answer("Команда доступна только администратору."); return
     await message.answer(
-        f"{ce('info')} <b>Админ-меню</b>\nУправление оплатами и розыгрышами.",
+        f"{ce('info')} <b>Админ-меню</b>\nВыбери нужный раздел.",
         reply_markup=admin_menu_keyboard(),
     )
 
