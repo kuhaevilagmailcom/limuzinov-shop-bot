@@ -1419,7 +1419,7 @@ async def start_post_action_payment(message: Message, sub, action: str, *, buyer
 
 
 async def start_anonymity_payment(message: Message, buyer) -> bool:
-    if db.author_disclosure_enabled(buyer.id) is False:
+    if db.anonymity_enabled(buyer.id):
         await message.answer("Анонимность уже включена для будущих постов.")
         return True
     if not ROLLYPAY_API_KEY or not ROLLYPAY_TERMINAL_ID:
@@ -1766,6 +1766,7 @@ async def reconcile_removal_payments(bot: Bot) -> None:
                         db.set_paid_service_status(payment_id, "processing")
                         if service_payment["service"] == "anonymity":
                             db.set_author_disclosure(int(service_payment["user_id"]), False)
+                            db.set_anonymity_enabled(int(service_payment["user_id"]), True)
                             db.set_paid_service_status(payment_id, "paid")
                             await safe_notify(
                                 bot, int(service_payment["user_id"]),
