@@ -1344,11 +1344,13 @@ async def start_post_action_payment(message: Message, sub, action: str, *, buyer
             "Не нашёл эту публикацию в базе. Ссылки из других каналов не принимаются."
         )
         return False
-    if sub["removed_at"]:
+    if sub["removed_at"] and action == "post_removal":
         await message.answer("Этот пост уже удалён.")
         return False
     message_ids = published_message_ids(sub)
-    if not sub["published_chat_id"] or not message_ids:
+    if (not sub["published_chat_id"] or not message_ids) and not (
+        action == "author_lookup" and sub["removed_at"]
+    ):
         await message.answer(
             "Этот пост пока не готов к оплате: нет данных публикации. Обратись к администратору."
         )
