@@ -2323,8 +2323,14 @@ def admin_menu_keyboard(section: str = "home") -> InlineKeyboardMarkup:
 
 @router.message(Command("admin"))
 async def admin_menu_command(message: Message, bot: Bot) -> None:
-    if not message.from_user or not await is_moderation_admin(bot, message.from_user.id):
-        await message.answer("Команда доступна только администратору."); return
+    if not message.from_user:
+        return
+    if message.chat.type == "private":
+        if not await is_moderation_admin(bot, message.from_user.id):
+            await message.answer("В личке админка доступна только администраторам группы модерации.")
+            return
+    elif message.chat.id != moderation_chat_id():
+        return
     await message.answer(
         f"{ce('info')} <b>Админ-меню</b>\nВыбери нужный раздел.",
         reply_markup=admin_menu_keyboard(),
@@ -2334,7 +2340,8 @@ async def admin_menu_command(message: Message, bot: Bot) -> None:
 @router.callback_query(F.data.startswith("gadmin:"))
 async def giveaway_admin_callback(callback: CallbackQuery, bot: Bot) -> None:
     if not callback.from_user or not callback.message: return
-    if not await is_moderation_admin(bot, callback.from_user.id): await callback.answer("Нет доступа.", show_alert=True); return
+    if callback.message.chat.type == "private" and not await is_moderation_admin(bot, callback.from_user.id): await callback.answer("Нет доступа.", show_alert=True); return
+    if callback.message.chat.type != "private" and callback.message.chat.id != moderation_chat_id(): await callback.answer("Эта панель работает только в группе постов.", show_alert=True); return
     action = callback.data.split(":", 1)[1]
     if action == "payments":
         await callback.answer()
