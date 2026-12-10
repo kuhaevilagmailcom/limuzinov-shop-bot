@@ -1364,7 +1364,7 @@ async def start_post_action_payment(message: Message, sub, action: str, *, buyer
             "Этот пост пока не готов к оплате: нет данных публикации. Обратись к администратору."
         )
         return False
-    if action not in {"post_removal", "author_lookup"}:
+    if action not in {"post_removal", "author_lookup", "anonymity"}:
         await message.answer("Неизвестное действие. Выбери кнопку ещё раз.")
         return False
     if not ROLLYPAY_API_KEY or not ROLLYPAY_TERMINAL_ID:
