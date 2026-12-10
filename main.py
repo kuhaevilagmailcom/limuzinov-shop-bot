@@ -2284,21 +2284,27 @@ async def payments_pagination_callback(callback: CallbackQuery, bot: Bot) -> Non
     await callback.answer()
 
 
-def admin_menu_keyboard() -> InlineKeyboardMarkup:
-    def button(label: str, callback_data: str, icon: str) -> InlineKeyboardButton:
-        return InlineKeyboardButton(
-            text=label,
-            callback_data=callback_data,
-            icon_custom_emoji_id=CUSTOM_EMOJIS[icon][0],
-        )
-
+def admin_menu_keyboard(section: str = "home") -> InlineKeyboardMarkup:
+    menus = {
+        "home": [
+            [("🧾 Услуги и цены", "gadmin:services"), ("🎁 Розыгрыш", "gadmin:giveaway")],
+            [("💳 Платежи", "gadmin:payments"), ("👥 Пользователи", "gadmin:users")],
+            [("📣 Рассылка", "gadmin:broadcast"), ("💰 RollyPay", "gadmin:rollypay")],
+            [("📊 Статистика", "gadmin:stats"), ("🏆 Топ модераторов", "gadmin:top")],
+        ],
+        "services": [
+            [("Цены услуг", "gadmin:prices"), ("Создать счёт", "gadmin:invoice")],
+            [("↩️ В меню", "gadmin:menu")],
+        ],
+        "giveaway": [
+            [("Создать розыгрыш", "gadmin:create"), ("Цена билета", "gadmin:price")],
+            [("Опубликовать", "gadmin:publish"), ("Итоги", "gadmin:draw")],
+            [("↩️ В меню", "gadmin:menu")],
+        ],
+    }
     return InlineKeyboardMarkup(inline_keyboard=[
-        [button("Создать розыгрыш", "gadmin:create", "check"), button("Цена билета", "gadmin:price", "info")],
-        [button("Опубликовать в канал", "gadmin:publish", "check"), button("Разослать", "gadmin:broadcast", "chat")],
-        [button("Статистика", "gadmin:stats", "info"), button("Подвести итоги", "gadmin:draw", "timer")],
-        [button("Создать счёт", "gadmin:invoice", "check"), button("Цены услуг", "gadmin:prices", "info")],
-        [button("RollyPay", "gadmin:rollypay", "info"), button("Платежи", "gadmin:payments", "info")],
-        [button("Пользователи", "gadmin:users", "profile"), button("Топ модераторов", "gadmin:top", "info")],
+        [InlineKeyboardButton(text=label, callback_data=data) for label, data in row]
+        for row in menus.get(section, menus["home"])
     ])
 
 
