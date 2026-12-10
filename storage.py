@@ -273,6 +273,9 @@ class Storage:
 
         # Add fields when opening databases made by the earlier direct-publication version.
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(submissions)")}
+        user_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(bot_users)")}
+        if "anonymity_enabled" not in user_columns:
+            self.conn.execute("ALTER TABLE bot_users ADD COLUMN anonymity_enabled INTEGER NOT NULL DEFAULT 0")
         if "admin_card_id" not in columns:
             self.conn.execute("ALTER TABLE submissions ADD COLUMN admin_card_id INTEGER")
         if "admin_card_mode" not in columns:
@@ -708,6 +711,24 @@ class Storage:
                 "UPDATE paid_service_payments SET status=?, paid_at=CASE WHEN ? IN ('paid','processing') THEN COALESCE(paid_at,datetime('now')) ELSE paid_at END WHERE payment_id=? AND status NOT IN ('paid','paid_duplicate')",
                 (status[:32], status, payment_id),
             )
+
+    def anonymity_enabled(self, user_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT anonymity_enabled FROM bot_users WHERE user_id=?", (int(user_id),)
+        ).fetchone()
+        return bool(row and row["anonymity_enabled"])
+
+    def set_anonymity_enabled(self, user_id: int, enabled: bool) -> None:
+        with self.conn:
+            self.conn.execute(
+                "UPDATE bot_users SET anonymity_enabled=? WHERE user_id=?",
+                (int(enabled), int(user_id)),
+            )
+            if enabled:
+                self.conn.execute(
+                    "UPDATE submissions SET author_disclosure_consent=0 WHERE user_id=?",
+                    (int(user_id),),
+                )
 
     def author_disclosure_enabled(self, user_id: int) -> bool:
         row = self.conn.execute(
