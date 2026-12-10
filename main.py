@@ -81,6 +81,7 @@ POST_ACTION_KEYBOARD = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text="Удалить пост")],
         [KeyboardButton(text="Узнать, кто выложил")],
+        [KeyboardButton(text="Купить анонимность")],
     ],
     resize_keyboard=True,
     is_persistent=True,
@@ -1417,6 +1418,44 @@ async def start_post_action_payment(message: Message, sub, action: str, *, buyer
     return True
 
 
+async def start_anonymity_payment(message: Message, buyer) -> bool:
+    if db.author_disclosure_enabled(buyer.id) is False:
+        await message.answer("Анонимность уже включена для будущих постов.")
+        return True
+    if not ROLLYPAY_API_KEY or not ROLLYPAY_TERMINAL_ID:
+        await message.answer("Оплата RollyPay пока не настроена. Обратись к администратору.")
+        return False
+    amount = anonymity_price_rub()
+    order_id = f"postanon-{buyer.id}-{uuid4().hex[:16]}"
+    try:
+        payment = await create_payment(
+            api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY,
+            terminal_id=ROLLYPAY_TERMINAL_ID, order_id=order_id,
+            amount=Decimal(amount), description="Анонимность будущих постов",
+            customer_id=str(buyer.id),
+            metadata={"action": "anonymity", "buyer_user_id": str(buyer.id)},
+            test=ROLLYPAY_TEST_MODE,
+            success_url=f"https://t.me/{PUBLIC_BOT_USERNAME}",
+            fail_url=f"https://t.me/{PUBLIC_BOT_USERNAME}",
+        )
+        db.create_paid_service_payment(
+            str(payment["payment_id"]), order_id, buyer.id, "anonymity", amount
+        )
+    except (RollyPayError, KeyError, ValueError) as exc:
+        logger.warning("Could not create anonymity payment: %s", exc)
+        await message.answer("Не удалось создать оплату. Попробуй ещё раз.")
+        return False
+    await message.answer(
+        f"<b>Анонимность будущих постов</b>\n\n"
+        f"Цена: <b>{amount} ₽</b>\n"
+        "После подтверждения оплаты все новые публикации будут скрыты от покупателей.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=f"Оплатить {amount} ₽", url=str(payment["pay_url"]))
+        ]]),
+    )
+    return True
+
+
 async def start_removal_payment(message: Message, submission_id: int, token: str) -> None:
     """Preserve previously published per-post deep links."""
     sub = db.removal_target(submission_id, token)
@@ -2676,6 +2715,9 @@ async def inbox(message: Message, bot: Bot) -> None:
         )
 
     requested = (message.text or "").strip()
+    if requested == "Купить анонимность" and getattr(message, "forward_origin", None) is None:
+        await start_anonymity_payment(message, message.from_user)
+        return
     if requested in POST_ACTION_BUTTONS and getattr(message, "forward_origin", None) is None:
         action = POST_ACTION_BUTTONS[requested]
         db.set_post_action(sender_id, action)
