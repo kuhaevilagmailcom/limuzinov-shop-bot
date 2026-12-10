@@ -1905,12 +1905,25 @@ async def consume_admin_session(message: Message, bot: Bot) -> bool:
         if admin_mode == "service_price":
             parts = value.casefold().split()
             if len(parts) != 2 or not parts[1].isdigit() or not 1 <= int(parts[1]) <= 100000:
-                await message.answer("Формат: <code>удаление 100</code> или <code>автор 100</code>"); return True
-            if parts[0] in {"удаление", "delete"}: key, label = "post_removal_price_rub", "удаления"
-            elif parts[0] in {"автор", "author"}: key, label = "post_author_info_price_rub", "сведений об авторе"
-            else: await message.answer("Укажи «удаление» или «автор»."); return True
-            db.set_setting(key, parts[1]); admin_sessions.pop(sender_id, None)
-            await message.answer(f"Цена {label}: <b>{parts[1]} ₽</b>."); return True
+                await message.answer("Формат: <code>удаление 100</code>, <code>автор 100</code> или <code>аноним 150</code>.")
+                return True
+            price_keys = {
+                "удаление": ("post_removal_price_rub", "удаления"),
+                "delete": ("post_removal_price_rub", "удаления"),
+                "автор": ("post_author_info_price_rub", "сведений об авторе"),
+                "author": ("post_author_info_price_rub", "сведений об авторе"),
+                "аноним": ("post_anonymity_price_rub", "анонимности"),
+                "анонимность": ("post_anonymity_price_rub", "анонимности"),
+            }
+            selected = price_keys.get(parts[0])
+            if not selected:
+                await message.answer("Выбери услугу: удаление, автор или аноним.")
+                return True
+            key, label = selected
+            db.set_setting(key, parts[1])
+            admin_sessions.pop(sender_id, None)
+            await message.answer(f"Цена {label}: <b>{parts[1]} ₽</b>.")
+            return True
         if admin_mode == "ticket_price":
             if not value.isdigit() or not 1 <= int(value) <= 100000:
                 await message.answer("Пришли цену целым числом от 1 до 100000."); return True
