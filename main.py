@@ -1751,6 +1751,33 @@ async def reconcile_removal_payments(bot: Bot) -> None:
     """Poll RollyPay independently of website webhook; fulfill both paid actions."""
     while True:
         if ROLLYPAY_API_KEY:
+            for service_payment in db.pending_paid_service_payments():
+                payment_id = str(service_payment["payment_id"])
+                try:
+                    remote = await get_payment(
+                        api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY,
+                        payment_id=payment_id,
+                    )
+                    status = str(remote.get("status") or "").lower()
+                    if status == "paid":
+                        if not verified_rollypay_payment(remote, service_payment):
+                            logger.error("Paid service failed exact validation: %s", payment_id)
+                            continue
+                        db.set_paid_service_status(payment_id, "processing")
+                        if service_payment["service"] == "anonymity":
+                            db.set_author_disclosure(int(service_payment["user_id"]), False)
+                            db.set_paid_service_status(payment_id, "paid")
+                            await safe_notify(
+                                bot, int(service_payment["user_id"]),
+                                "✅ Анонимность оплачена и включена для всех будущих постов. Покупатели увидят «Автор аноним».",
+                            )
+                    elif status in {"expired", "canceled", "cancelled", "failed"}:
+                        db.set_paid_service_status(payment_id, status)
+                except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc:
+                    logger.warning("Paid service reconciliation failed for %s: %s", payment_id, exc)
+                except TelegramAPIError as exc:
+                    logger.warning("Could not deliver paid service result %s: %s", payment_id, exc)
+                await asyncio.sleep(0.05)
             for payment in db.pending_removal_payments():
                 payment_id = str(payment["payment_id"])
                 try:
