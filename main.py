@@ -1312,6 +1312,15 @@ def post_action_title(action: str, submission_id: int) -> str:
     return f"{'Удаление поста' if action == 'post_removal' else 'Инфа'} #{submission_id}"
 
 
+def author_lookup_offer_keyboard(submission_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="Узнать, кто выложил",
+            callback_data=f"postremoved:author_lookup:{submission_id}",
+        )
+    ]])
+
+
 def forwarded_channel_post(message: Message) -> tuple[int, int] | None:
     """Only trust Telegram's channel origin, not copied text or sender names."""
     origin = getattr(message, "forward_origin", None)
@@ -1582,6 +1591,26 @@ async def forwarded_post_action(callback: CallbackQuery, bot: Bot) -> None:
         db.clear_post_action(callback.from_user.id)
 
 
+@router.callback_query(F.data.startswith("postremoved:"), F.message.chat.type == "private")
+async def removed_post_author_lookup(callback: CallbackQuery, bot: Bot) -> None:
+    match = re.fullmatch(r"postremoved:author_lookup:([1-9][0-9]*)", callback.data or "")
+    if not match or not isinstance(callback.message, Message):
+        await callback.answer("Некорректная публикация.", show_alert=True)
+        return
+    sub = db.get(int(match.group(1)))
+    if not sub or not sub["removed_at"]:
+        await callback.answer("Не нашёл удалённую публикацию.", show_alert=True)
+        return
+    if not callback.from_user:
+        await callback.answer("Не удалось определить пользователя.", show_alert=True)
+        return
+    await callback.answer()
+    if await start_post_action_payment(
+        callback.message, sub, "author_lookup", buyer=callback.from_user
+    ):
+        db.clear_post_action(callback.from_user.id)
+
+
 async def delete_published_submission(bot: Bot, sub, message_ids: list[int]) -> bool:
     chat_id = parse_chat_id(sub["published_chat_id"])
     if chat_id is None or not message_ids:
@@ -1705,7 +1734,9 @@ async def reconcile_removal_payments(bot: Bot) -> None:
                                 db.set_removal_payment_status(payment_id, "paid")
                                 await safe_notify(
                                     bot, int(payment["buyer_user_id"]),
-                                    f"{ce('check')} Оплата подтверждена. Пост удалён.",
+                                    f"{ce('check')} Оплата подтверждена. Пост удалён.\n\n"
+                                    "Если хочешь узнать, кто его выложил, нажми кнопку ниже.",
+                                    reply_markup=author_lookup_offer_keyboard(int(payment["submission_id"])),
                                 )
                         else:
                             logger.error("Unknown paid post action %r in %s", action, payment_id)
