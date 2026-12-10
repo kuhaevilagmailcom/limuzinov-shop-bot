@@ -2358,14 +2358,25 @@ async def giveaway_admin_callback(callback: CallbackQuery, bot: Bot) -> None:
             "Ответь на это сообщение суммой и описанием через пробел.\nПример: <code>500 Оплата услуги</code>",
             reply_markup=ForceReply(force_reply=True, selective=True),
         ); return
+    if action == "services":
+        await callback.answer()
+        await safe_edit_text(callback.message, "<b>Услуги</b>\\nНастройки цен и платные действия.", reply_markup=admin_menu_keyboard("services"))
+        return
+    if action == "giveaway":
+        await callback.answer()
+        await safe_edit_text(callback.message, "<b>Розыгрыш</b>\\nУправление розыгрышем и билетами.", reply_markup=admin_menu_keyboard("giveaway"))
+        return
     if action == "prices":
         await callback.answer()
         await callback.message.answer(
-            f"<b>Цены услуг</b>\nУдаление: <b>{removal_price_rub()} ₽</b>\nАвтор: <b>{author_info_price_rub()} ₽</b>\n\n"
-            "Ответь на это сообщение: <code>удаление 100</code> или <code>автор 100</code>.",
+            f"<b>Цены услуг</b>\\nУдаление: <b>{removal_price_rub()} ₽</b>\\n"
+            f"Автор: <b>{author_info_price_rub()} ₽</b>\\n"
+            f"Анонимность: <b>{anonymity_price_rub()} ₽</b>\\n\\n"
+            "Ответь одной строкой: <code>аноним 150</code>, <code>удаление 100</code> или <code>автор 100</code>.",
             reply_markup=ForceReply(force_reply=True, selective=True),
         )
-        admin_sessions[callback.from_user.id] = ("service_price", callback.message.chat.id); return
+        admin_sessions[callback.from_user.id] = ("service_price", callback.message.chat.id)
+        return
     if action == "users":
         total = db.user_count(); await callback.answer()
         await callback.message.answer(render_users_page(0), reply_markup=users_page_keyboard(0, total)); return
