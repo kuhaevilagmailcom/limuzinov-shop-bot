@@ -1960,6 +1960,8 @@ async def consume_admin_session(message: Message, bot: Bot) -> bool:
             admin_sessions.pop(sender_id, None)
             card = await message.answer(giveaway_card(giveaway_id), reply_markup=giveaway_keyboard(giveaway_id))
             db.set_giveaway_message(giveaway_id, card.message_id)
+            if not await publish_giveaway_to_channel(bot, giveaway_id):
+                await message.answer("Не удалось отправить в канал. Используй «Опубликовать» в админке.")
             return True
     return True
 
@@ -2132,6 +2134,27 @@ def parse_giveaway_end(value: str) -> str | None:
 
 def giveaway_end_text(giveaway) -> str:
     return sent_at(str(giveaway["ends_at"])) if giveaway["ends_at"] else "не задано"
+
+
+async def publish_giveaway_to_channel(bot: Bot, giveaway_id: int) -> bool:
+    giveaway = db.giveaway(giveaway_id)
+    if not giveaway or giveaway["status"] != "active":
+        return False
+    if giveaway["channel_message_id"]:
+        return True
+    channel = destination_chat_id()
+    if not channel:
+        return False
+    try:
+        posted = await bot.send_message(
+            channel, giveaway_card(giveaway_id),
+            reply_markup=giveaway_entry_keyboard(giveaway_id),
+        )
+        db.set_giveaway_channel_message(giveaway_id, channel, posted.message_id)
+        return True
+    except TelegramAPIError as exc:
+        logger.warning("Could not publish giveaway %s: %s", giveaway_id, exc)
+        return False
 
 
 def giveaway_entry_keyboard(giveaway_id: int) -> InlineKeyboardMarkup:
@@ -2492,13 +2515,9 @@ async def giveaway_admin_callback(callback: CallbackQuery, bot: Bot) -> None:
         winner = db.draw_giveaway(giveaway_id); await callback.answer()
         await callback.message.answer(f"🏆 Победитель: <code>{winner}</code>" if winner else "Нет оплаченных билетов или розыгрыш уже завершён."); return
     if action == "publish":
-        channel = destination_chat_id()
-        if not channel: await callback.answer("Не настроен канал публикации.", show_alert=True); return
-        try:
-            published = await bot.send_message(channel, giveaway_card(giveaway_id), reply_markup=giveaway_entry_keyboard(giveaway_id))
-            db.set_giveaway_channel_message(giveaway_id, channel, published.message_id)
-        except TelegramAPIError: await callback.answer("Не удалось опубликовать. Проверь права бота.", show_alert=True); return
-        await callback.answer("Опубликовано."); return
+        success = await publish_giveaway_to_channel(bot, giveaway_id)
+        await callback.answer("Опубликовано." if success else "Не удалось опубликовать. Проверь канал и права бота.", show_alert=not success)
+        return
     if action == "broadcast":
         sent = 0
         for user_id in db.all_user_ids():
@@ -2553,6 +2572,8 @@ async def giveaway_command(message: Message, bot: Bot) -> None:
     giveaway_id = db.create_giveaway(title, ticket_price_rub(), message.from_user.id, message.chat.id)
     card = await message.answer(f"<b>Розыгрыш #{giveaway_id}</b>\n{html.escape(title)}\n\nБилет: <b>{ticket_price_rub()} ₽</b>", reply_markup=giveaway_keyboard(giveaway_id))
     db.set_giveaway_message(giveaway_id, card.message_id)
+    if not await publish_giveaway_to_channel(bot, giveaway_id):
+        await message.answer("Не удалось отправить в канал. Используй «Опубликовать» в админке.")
 
 
 @router.callback_query(F.data.startswith("giveaway:"))
