@@ -2154,6 +2154,13 @@ def giveaway_keyboard(giveaway_id: int) -> InlineKeyboardMarkup:
     ])
 
 
+def ticket_emoji() -> str:
+    emoji_id = os.getenv("GIVEAWAY_EMOJI_ID", "").strip()
+    if emoji_id.isdigit():
+        return f'<tg-emoji emoji-id="{emoji_id}">🎟</tg-emoji>'
+    return "🎟"
+
+
 async def show_ticket_picker(message: Message, giveaway_id: int) -> None:
     giveaway = db.giveaway(giveaway_id)
     if not giveaway or giveaway["status"] != "active" or (
@@ -2164,7 +2171,7 @@ async def show_ticket_picker(message: Message, giveaway_id: int) -> None:
     await safe_answer(
         message,
         f"{ce('check')} <b>Покупка билетов · #{giveaway_id}</b>\n\n"
-        f"🎟 1 билет = <b>{int(giveaway['ticket_price_rub'])} ₽</b>\n"
+        f"{ticket_emoji()} 1 билет = <b>{int(giveaway['ticket_price_rub'])} ₽</b>\n"
         "Выбери количество или введи своё.",
         reply_markup=giveaway_keyboard(giveaway_id),
     )
