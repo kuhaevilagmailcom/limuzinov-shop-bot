@@ -2004,6 +2004,10 @@ async def start(message: Message, bot: Bot) -> None:
         if match:
             await start_removal_payment(message, int(match.group(1)), match.group(2))
             return
+        ticket = re.fullmatch(r"giveaway_([1-9][0-9]*)", payload[1].strip())
+        if ticket:
+            await show_ticket_picker(message, int(ticket.group(1)))
+            return
     if await is_blocked_from_suggestions(bot, message.from_user.id):
         await safe_answer(
             message,
@@ -2130,12 +2134,79 @@ def giveaway_end_text(giveaway) -> str:
     return sent_at(str(giveaway["ends_at"])) if giveaway["ends_at"] else "не задано"
 
 
+def giveaway_entry_keyboard(giveaway_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎟 Купить билет", url=f"https://t.me/{PUBLIC_BOT_USERNAME}?start=giveaway_{giveaway_id}")
+    ]])
+
+
+ticket_quantity_sessions: dict[int, tuple[int, int]] = {}
+forwarded_album_seen: dict[tuple[int, str], float] = {}
+
+
 def giveaway_keyboard(giveaway_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="1 билет", callback_data=f"giveaway:buy:{giveaway_id}:1"), InlineKeyboardButton(text="3 билета", callback_data=f"giveaway:buy:{giveaway_id}:3")],
-        [InlineKeyboardButton(text="5 билетов", callback_data=f"giveaway:buy:{giveaway_id}:5"), InlineKeyboardButton(text="10 билетов", callback_data=f"giveaway:buy:{giveaway_id}:10")],
-        [InlineKeyboardButton(text="Мои билеты", callback_data=f"giveaway:mine:{giveaway_id}"), InlineKeyboardButton(text="Статистика", callback_data=f"giveaway:stats:{giveaway_id}")],
+        [InlineKeyboardButton(text="1 билет", callback_data=f"giveaway:buy:{giveaway_id}:1"),
+         InlineKeyboardButton(text="5 билетов", callback_data=f"giveaway:buy:{giveaway_id}:5"),
+         InlineKeyboardButton(text="10 билетов", callback_data=f"giveaway:buy:{giveaway_id}:10")],
+        [InlineKeyboardButton(text="Своё количество", callback_data=f"giveaway:custom:{giveaway_id}")],
+        [InlineKeyboardButton(text="Мои билеты", callback_data=f"giveaway:mine:{giveaway_id}")],
     ])
+
+
+async def show_ticket_picker(message: Message, giveaway_id: int) -> None:
+    giveaway = db.giveaway(giveaway_id)
+    if not giveaway or giveaway["status"] != "active" or (
+        giveaway["ends_at"] and str(giveaway["ends_at"]) <= datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    ):
+        await message.answer("Розыгрыш не найден или уже завершён.")
+        return
+    await safe_answer(
+        message,
+        f"{ce('check')} <b>Покупка билетов · #{giveaway_id}</b>\n\n"
+        f"🎟 1 билет = <b>{int(giveaway['ticket_price_rub'])} ₽</b>\n"
+        "Выбери количество или введи своё.",
+        reply_markup=giveaway_keyboard(giveaway_id),
+    )
+
+
+async def buy_giveaway_tickets(message: Message, buyer, giveaway_id: int, quantity: int) -> None:
+    giveaway = db.giveaway(giveaway_id)
+    if not giveaway or giveaway["status"] != "active" or (
+        giveaway["ends_at"] and str(giveaway["ends_at"]) <= datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    ):
+        await message.answer("Розыгрыш уже завершён.")
+        return
+    if not 1 <= quantity <= 99:
+        await message.answer("Количество должно быть от 1 до 99.")
+        return
+    if not ROLLYPAY_API_KEY or not ROLLYPAY_TERMINAL_ID:
+        await message.answer("Оплата пока не настроена.")
+        return
+    order_id = f"ticket-{giveaway_id}-{uuid4().hex[:16]}"
+    amount = int(giveaway["ticket_price_rub"]) * quantity
+    try:
+        db.register_user(buyer.id, buyer.username, buyer.full_name)
+        payment = await create_payment(
+            api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY,
+            terminal_id=ROLLYPAY_TERMINAL_ID, order_id=order_id, amount=Decimal(amount),
+            description=f"{quantity} билет(ов) в розыгрыш #{giveaway_id}",
+            customer_id=str(buyer.id),
+            metadata={"action": "giveaway_ticket", "giveaway_id": str(giveaway_id),
+                      "buyer_user_id": str(buyer.id), "quantity": str(quantity)},
+            test=ROLLYPAY_TEST_MODE, success_url=f"https://t.me/{PUBLIC_BOT_USERNAME}",
+            fail_url=f"https://t.me/{PUBLIC_BOT_USERNAME}",
+        )
+        db.create_giveaway_ticket(str(payment["payment_id"]), order_id, giveaway_id, buyer.id, amount, quantity)
+    except (RollyPayError, KeyError, ValueError):
+        await message.answer("Не удалось создать оплату.")
+        return
+    await message.answer(
+        f"🎟 Билетов: <b>{quantity}</b> · к оплате: <b>{amount} ₽</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Оплатить билеты", url=str(payment["pay_url"]))
+        ]]),
+    )
 
 
 def giveaway_card(giveaway_id: int) -> str:
@@ -2417,7 +2488,7 @@ async def giveaway_admin_callback(callback: CallbackQuery, bot: Bot) -> None:
         channel = destination_chat_id()
         if not channel: await callback.answer("Не настроен канал публикации.", show_alert=True); return
         try:
-            published = await bot.send_message(channel, giveaway_card(giveaway_id), reply_markup=giveaway_keyboard(giveaway_id))
+            published = await bot.send_message(channel, giveaway_card(giveaway_id), reply_markup=giveaway_entry_keyboard(giveaway_id))
             db.set_giveaway_channel_message(giveaway_id, channel, published.message_id)
         except TelegramAPIError: await callback.answer("Не удалось опубликовать. Проверь права бота.", show_alert=True); return
         await callback.answer("Опубликовано."); return
@@ -2425,7 +2496,7 @@ async def giveaway_admin_callback(callback: CallbackQuery, bot: Bot) -> None:
         sent = 0
         for user_id in db.all_user_ids():
             try:
-                await bot.send_message(user_id, giveaway_card(giveaway_id), reply_markup=giveaway_keyboard(giveaway_id)); sent += 1
+                await bot.send_message(user_id, giveaway_card(giveaway_id), reply_markup=giveaway_entry_keyboard(giveaway_id)); sent += 1
             except TelegramAPIError: pass
         await callback.answer(); await callback.message.answer(f"Рассылка завершена: <b>{sent}</b> получателей.")
 
@@ -2491,19 +2562,27 @@ async def giveaway_callback(callback: CallbackQuery, bot: Bot) -> None:
     if action == "mine":
         row = db.conn.execute("SELECT COALESCE(SUM(quantity),0) tickets FROM giveaway_tickets WHERE giveaway_id=? AND user_id=? AND status='paid'", (int(raw_id), callback.from_user.id)).fetchone()
         await callback.answer(f"Ваших подтверждённых билетов: {row['tickets']}", show_alert=True); return
-    if action != "buy" or giveaway['status'] != 'active': await callback.answer("Розыгрыш завершён.", show_alert=True); return
-    if giveaway['ends_at'] and str(giveaway['ends_at']) <= datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"):
-        await callback.answer("Время розыгрыша уже истекло.", show_alert=True); return
-    quantity = int(parts[3]) if len(parts) == 4 and parts[3].isdigit() and 1 <= int(parts[3]) <= 99 else 1
-    if not ROLLYPAY_API_KEY or not ROLLYPAY_TERMINAL_ID: await callback.answer("Оплата пока не настроена.", show_alert=True); return
-    order_id = f"ticket-{raw_id}-{uuid4().hex[:16]}"
-    try:
-        amount = int(giveaway['ticket_price_rub']) * quantity
-        db.register_user(callback.from_user.id, callback.from_user.username, callback.from_user.full_name)
-        payment = await create_payment(api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY, terminal_id=ROLLYPAY_TERMINAL_ID, order_id=order_id, amount=Decimal(amount), description=f"{quantity} билет(ов) в розыгрыш #{raw_id}", customer_id=str(callback.from_user.id), metadata={"action":"giveaway_ticket","giveaway_id":raw_id,"buyer_user_id":str(callback.from_user.id),"quantity":str(quantity)}, test=ROLLYPAY_TEST_MODE, success_url=f"https://t.me/{PUBLIC_BOT_USERNAME}", fail_url=f"https://t.me/{PUBLIC_BOT_USERNAME}")
-        db.create_giveaway_ticket(str(payment['payment_id']), order_id, int(raw_id), callback.from_user.id, amount, quantity)
-    except (RollyPayError, KeyError, ValueError): await callback.answer("Не удалось создать оплату.", show_alert=True); return
-    await callback.answer(); await callback.message.answer(f"Билеты: <b>{quantity}</b> · к оплате: <b>{amount} ₽</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Оплатить билеты", url=str(payment['pay_url']))]]))
+    if action == "custom":
+        if callback.message.chat.type != "private":
+            await callback.answer("Открой бота для покупки.", show_alert=True)
+            return
+        await callback.answer()
+        prompt = await callback.message.answer(
+            "Введи количество билетов от 1 до 99.",
+            reply_markup=ForceReply(force_reply=True, selective=True),
+        )
+        ticket_quantity_sessions[callback.from_user.id] = (int(raw_id), prompt.message_id)
+        return
+    if action != "buy":
+        await callback.answer("Неизвестное действие.", show_alert=True)
+        return
+    if callback.message.chat.type != "private":
+        await callback.answer(url=f"https://t.me/{PUBLIC_BOT_USERNAME}?start=giveaway_{raw_id}")
+        return
+    quantity = int(parts[3]) if len(parts) == 4 and parts[3].isdigit() else 0
+    await callback.answer()
+    await buy_giveaway_tickets(callback.message, callback.from_user, int(raw_id), quantity)
+
 
 
 @router.message(Command("drawgiveaway"))
@@ -2780,6 +2859,22 @@ async def inbox(message: Message, bot: Bot) -> None:
         )
 
     requested = (message.text or "").strip()
+    ticket_session = ticket_quantity_sessions.get(sender_id)
+    if ticket_session and requested.isdigit():
+        giveaway_id, prompt_id = ticket_session
+        ticket_quantity_sessions.pop(sender_id, None)
+        await buy_giveaway_tickets(message, message.from_user, giveaway_id, int(requested))
+        return
+    group_id = getattr(message, "media_group_id", None)
+    if group_id and getattr(message, "forward_origin", None) is not None:
+        now = asyncio.get_running_loop().time()
+        for key, expiry in list(forwarded_album_seen.items()):
+            if expiry <= now:
+                forwarded_album_seen.pop(key, None)
+        key = (sender_id, str(group_id))
+        if key in forwarded_album_seen:
+            return
+        forwarded_album_seen[key] = now + 120
     if requested == "Купить анонимность" and getattr(message, "forward_origin", None) is None:
         await start_anonymity_payment(message, message.from_user)
         return
