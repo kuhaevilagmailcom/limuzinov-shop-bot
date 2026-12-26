@@ -31,6 +31,7 @@ def fake_message(text="Удалить пост"):
 
 def fake_submission(consent=0):
     return {
+        "published_at": app.datetime.now(app.timezone.utc).isoformat(),
         "id": 99, "published_chat_id": "-1001234567890",
         "published_message_ids": "[700, 701]", "removed_at": None,
         "author_disclosure_consent": consent, "user_id": 333,
@@ -189,6 +190,38 @@ class PaidPostBotTests(unittest.IsolatedAsyncioTestCase):
         bot.delete_message.assert_not_awaited()
         pay.assert_not_awaited()
         msg.answer.assert_awaited_once_with("Не нашёл пост.")
+
+    async def test_confirmed_removal_retries_and_notifies_after_failure(self):
+        payment = {
+            **fake_submission(), "submission_id": 99, "payment_id": "confirmed",
+            "buyer_user_id": 111, "status": "processing", "action": "post_removal",
+            "removal_alerted": 0,
+        }
+        bot = AsyncMock()
+        with patch.object(app, "db") as db, patch.object(app, "ROLLYPAY_API_KEY", "key"), \
+             patch.object(app, "moderation_chat_id", return_value=-123), \
+             patch.object(app, "get_payment", new=AsyncMock()) as provider, \
+             patch.object(app, "delete_published_submission", new=AsyncMock(side_effect=[False, True])), \
+             patch.object(app, "safe_bot_send_message", new=AsyncMock()) as send:
+            db.pending_removal_payments.return_value = [payment]
+            await app.poll_payments(bot)
+            db.mark_removal_alerted.assert_called_once_with("confirmed")
+            db.mark_removed.assert_not_called()
+            self.assertEqual([call.args[1] for call in send.await_args_list], [-123, 111])
+            payment["removal_alerted"] = 1
+            await app.poll_payments(bot)
+            db.mark_removed.assert_called_once_with(99)
+            db.set_removal_payment_status.assert_called_once_with("confirmed", "paid")
+            self.assertTrue(send.await_args.kwargs["reply_markup"].inline_keyboard)
+            provider.assert_not_awaited()
+
+    async def test_old_post_gets_no_removal_invoice(self):
+        sub = {**fake_submission(), "published_at": "2020-01-01 05:00:00"}
+        msg = fake_message()
+        with patch.object(app, "create_payment", new=AsyncMock()) as create:
+            self.assertFalse(await app.start_post_action_payment(msg, sub, "post_removal"))
+        create.assert_not_awaited()
+        self.assertIn("48", msg.answer.await_args.args[0])
 
     async def test_removal_title_matches_invoice(self):
         msg = fake_message()

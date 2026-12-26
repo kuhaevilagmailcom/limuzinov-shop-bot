@@ -317,6 +317,8 @@ class Storage:
         if "author_disclosure_opt_in" not in user_columns:
             self.conn.execute("ALTER TABLE bot_users ADD COLUMN author_disclosure_opt_in INTEGER NOT NULL DEFAULT 0")
         payment_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(removal_payments)")}
+        if "removal_alerted" not in payment_columns:
+            self.conn.execute("ALTER TABLE removal_payments ADD COLUMN removal_alerted INTEGER NOT NULL DEFAULT 0")
         if "action" not in payment_columns:
             self.conn.execute("ALTER TABLE removal_payments ADD COLUMN action TEXT NOT NULL DEFAULT 'post_removal'")
         ticket_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(giveaway_tickets)")}
@@ -672,8 +674,12 @@ class Storage:
             "SELECT p.*, s.published_chat_id, s.published_message_ids, s.removed_at, "
             "s.username, s.full_name, s.user_id, s.author_disclosure_consent "
             "FROM removal_payments p JOIN submissions s ON s.id=p.submission_id "
-            "WHERE p.status IN ('created','processing') ORDER BY p.created_at LIMIT 50"
+            "WHERE p.status IN ('created','processing') ORDER BY p.created_at"
         ))
+
+    def mark_removal_alerted(self, payment_id: str) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE removal_payments SET removal_alerted=1 WHERE payment_id=?", (payment_id,))
 
     def set_removal_payment_status(self, payment_id: str, status: str) -> None:
         with self.conn:

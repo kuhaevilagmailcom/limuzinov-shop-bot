@@ -783,20 +783,20 @@ def content_identity(message: Message) -> str:
     )
 
 
-async def safe_notify(bot: Bot, chat_id: int, text: str) -> None:
+async def safe_notify(bot: Bot, chat_id: int, text: str, *, reply_markup=POST_ACTION_KEYBOARD) -> None:
     try:
         await safe_bot_send_message(
             bot,
             chat_id,
             text,
-            reply_markup=POST_ACTION_KEYBOARD,
+            reply_markup=reply_markup,
         )
     except TelegramBadRequest:
         try:
             await bot.send_message(
                 chat_id,
                 html.escape(strip_custom_emoji_markup(text)),
-                reply_markup=POST_ACTION_KEYBOARD,
+                reply_markup=reply_markup,
             )
         except TelegramAPIError as exc:
             logger.info("Cannot notify user %s: %s", chat_id, exc)
@@ -1365,6 +1365,17 @@ async def start_post_action_payment(message: Message, sub, action: str, *, buyer
             "Этот пост пока не готов к оплате: нет данных публикации. Обратись к администратору."
         )
         return False
+    if action == "post_removal":
+        try:
+            published = datetime.fromisoformat(str(sub["published_at"]))
+        except (ValueError, KeyError, IndexError):
+            await message.answer("Не удалось проверить дату публикации. Счёт не выставлен.")
+            return False
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) - published >= timedelta(hours=48):
+            await message.answer("Посту уже 48 часов. Бот не может его удалить. Счёт не выставлен.")
+            return False
     if action not in {"post_removal", "author_lookup", "anonymity"}:
         await message.answer("Неизвестное действие. Выбери кнопку ещё раз.")
         return False
@@ -1670,7 +1681,7 @@ async def delete_published_submission(bot: Bot, sub, message_ids: list[int]) -> 
             await bot.delete_message(chat_id=chat_id, message_id=message_id)
         except TelegramBadRequest as exc:
             text = str(exc).lower()
-            if "message to delete not found" not in text and "message identifier is not specified" not in text:
+            if "message to delete not found" not in text:
                 logger.warning("Could not delete paid post message %s: %s", message_id, exc)
                 return False
         except TelegramAPIError as exc:
@@ -1750,38 +1761,50 @@ async def flush_payment_group_notifications(bot: Bot) -> None:
 async def reconcile_removal_payments(bot: Bot) -> None:
     """Poll RollyPay independently of website webhook; fulfill both paid actions."""
     while True:
-        if ROLLYPAY_API_KEY:
-            for service_payment in db.pending_paid_service_payments():
-                payment_id = str(service_payment["payment_id"])
-                try:
-                    remote = await get_payment(
-                        api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY,
-                        payment_id=payment_id,
-                    )
-                    status = str(remote.get("status") or "").lower()
-                    if status == "paid":
-                        if not verified_rollypay_payment(remote, service_payment):
-                            logger.error("Paid service failed exact validation: %s", payment_id)
-                            continue
-                        db.set_paid_service_status(payment_id, "processing")
-                        if service_payment["service"] == "anonymity":
-                            db.set_author_disclosure(int(service_payment["user_id"]), False)
-                            db.set_anonymity_enabled(int(service_payment["user_id"]), True)
-                            db.set_paid_service_status(payment_id, "paid")
-                            await safe_notify(
-                                bot, int(service_payment["user_id"]),
-                                "✅ Анонимность оплачена и включена для всех будущих постов. Покупатели увидят «Автор аноним».",
-                            )
-                    elif status in {"expired", "canceled", "cancelled", "failed"}:
-                        db.set_paid_service_status(payment_id, status)
-                except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc:
-                    logger.warning("Paid service reconciliation failed for %s: %s", payment_id, exc)
-                except TelegramAPIError as exc:
-                    logger.warning("Could not deliver paid service result %s: %s", payment_id, exc)
-                await asyncio.sleep(0.05)
-            for payment in db.pending_removal_payments():
-                payment_id = str(payment["payment_id"])
-                try:
+        try:
+            await poll_payments(bot)
+        except Exception:
+            logger.exception("Payment polling interrupted; retrying next cycle")
+        await asyncio.sleep(12)
+
+
+async def poll_payments(bot: Bot) -> None:
+    if ROLLYPAY_API_KEY:
+        for service_payment in db.pending_paid_service_payments():
+            payment_id = str(service_payment["payment_id"])
+            try:
+                remote = await get_payment(
+                    api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY,
+                    payment_id=payment_id,
+                )
+                status = str(remote.get("status") or "").lower()
+                if status == "paid":
+                    if not verified_rollypay_payment(remote, service_payment):
+                        logger.error("Paid service failed exact validation: %s", payment_id)
+                        continue
+                    db.set_paid_service_status(payment_id, "processing")
+                    if service_payment["service"] == "anonymity":
+                        db.set_author_disclosure(int(service_payment["user_id"]), False)
+                        db.set_anonymity_enabled(int(service_payment["user_id"]), True)
+                        db.set_paid_service_status(payment_id, "paid")
+                        await safe_notify(
+                            bot, int(service_payment["user_id"]),
+                            "✅ Анонимность оплачена и включена для всех будущих постов. Покупатели увидят «Автор аноним».",
+                        )
+                elif status in {"expired", "canceled", "cancelled", "failed"}:
+                    db.set_paid_service_status(payment_id, status)
+            except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc:
+                logger.warning("Paid service reconciliation failed for %s: %s", payment_id, exc)
+            except TelegramAPIError as exc:
+                logger.warning("Could not deliver paid service result %s: %s", payment_id, exc)
+            await asyncio.sleep(0.05)
+        for payment in db.pending_removal_payments():
+            payment_id = str(payment["payment_id"])
+            try:
+                if payment["status"] == "processing":
+                    # Only verified payments enter this state. Resume after a restart.
+                    status = "paid"
+                else:
                     remote = await get_payment(
                         api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY,
                         payment_id=payment_id,
@@ -1792,78 +1815,93 @@ async def reconcile_removal_payments(bot: Bot) -> None:
                             logger.error("Paid post action failed exact validation: %s", payment_id)
                             continue
                         db.set_removal_payment_status(payment_id, "processing")
-                        action = str(payment["action"] or "post_removal")
-                        if action == "author_lookup":
-                            await deliver_author_info(bot, payment)
+                if status == "paid":
+                    action = str(payment["action"] or "post_removal")
+                    if action == "author_lookup":
+                        await deliver_author_info(bot, payment)
+                        db.set_removal_payment_status(payment_id, "paid")
+                    elif action == "post_removal":
+                        if payment["removed_at"]:
+                            db.set_removal_payment_status(payment_id, "paid_duplicate")
+                            await safe_notify(
+                                bot, int(payment["buyer_user_id"]),
+                                "Платёж подтверждён, но этот пост уже удалён. "
+                                "Обратитесь к администратору за возвратом повторной оплаты.",
+                            )
+                            continue
+                        if await delete_published_submission(
+                            bot, payment, published_message_ids(payment)
+                        ):
+                            db.mark_removed(int(payment["submission_id"]))
                             db.set_removal_payment_status(payment_id, "paid")
-                        elif action == "post_removal":
-                            if payment["removed_at"]:
-                                db.set_removal_payment_status(payment_id, "paid_duplicate")
-                                await safe_notify(
-                                    bot, int(payment["buyer_user_id"]),
-                                    "Платёж подтверждён, но этот пост уже удалён. "
-                                    "Обратитесь к администратору за возвратом повторной оплаты.",
-                                )
-                                continue
-                            if await delete_published_submission(
-                                bot, payment, published_message_ids(payment)
-                            ):
-                                db.mark_removed(int(payment["submission_id"]))
-                                db.set_removal_payment_status(payment_id, "paid")
-                                await safe_notify(
-                                    bot, int(payment["buyer_user_id"]),
-                                    f"{ce('check')} Оплата подтверждена. Пост удалён.\n\n"
-                                    "Если хочешь узнать, кто его выложил, нажми кнопку ниже.",
-                                    reply_markup=author_lookup_offer_keyboard(int(payment["submission_id"])),
-                                )
-                        else:
-                            logger.error("Unknown paid post action %r in %s", action, payment_id)
-                    elif status in {"expired", "canceled", "cancelled", "failed"}:
-                        db.set_removal_payment_status(payment_id, status)
-                except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc:
-                    logger.warning("Paid action reconciliation failed for %s: %s", payment_id, exc)
-                except TelegramAPIError as exc:
-                    logger.warning(
-                        "Could not deliver paid post action to buyer (will retry) %s: %s",
-                        payment_id, exc,
+                            await safe_notify(
+                                bot, int(payment["buyer_user_id"]),
+                                f"{ce('check')} Оплата подтверждена. Пост удалён.\n\n"
+                                "Если хочешь узнать, кто его выложил, нажми кнопку ниже.",
+                                reply_markup=author_lookup_offer_keyboard(int(payment["submission_id"])),
+                            )
+                        elif not payment["removal_alerted"] and moderation_chat_id() is not None:
+                            await safe_bot_send_message(
+                                bot, moderation_chat_id(),
+                                f"⚠️ Оплата получена, но пост #{payment['submission_id']} не удалён. "
+                                f"Канал: <code>{html.escape(str(payment['published_chat_id']))}</code>, "
+                                f"сообщения: {published_message_ids(payment)}. "
+                                f"Платёж: <code>{html.escape(payment_id)}</code>. "
+                                "Проверьте публикацию и права бота; удалите пост вручную или оформите возврат.",
+                            )
+                            db.mark_removal_alerted(payment_id)
+                            await safe_notify(
+                                bot, int(payment["buyer_user_id"]),
+                                "Оплата получена, но удалить пост автоматически не удалось. "
+                                "Администраторы уведомлены. Повторно платить не нужно.",
+                            )
+                    else:
+                        logger.error("Unknown paid post action %r in %s", action, payment_id)
+                elif status in {"expired", "canceled", "cancelled", "failed"}:
+                    db.set_removal_payment_status(payment_id, status)
+            except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc:
+                logger.warning("Paid action reconciliation failed for %s: %s", payment_id, exc)
+            except TelegramAPIError as exc:
+                logger.warning(
+                    "Could not deliver paid post action to buyer (will retry) %s: %s",
+                    payment_id, exc,
+                )
+            await asyncio.sleep(0.05)
+        for ticket in db.pending_giveaway_tickets():
+            try:
+                remote = await get_payment(api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY, payment_id=str(ticket['payment_id']))
+                status = str(remote.get('status') or '').lower()
+                if status == 'paid' and verified_rollypay_payment(remote, ticket):
+                    db.set_giveaway_ticket_status(str(ticket['payment_id']), 'paid')
+                    await safe_notify(bot, int(ticket['user_id']), f"Оплата подтверждена. Билет в розыгрыш «{html.escape(str(ticket['title']))}» получен.")
+                elif status in {'expired', 'canceled', 'cancelled', 'failed'}: db.set_giveaway_ticket_status(str(ticket['payment_id']), status)
+            except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc: logger.warning('Ticket reconciliation failed: %s', exc)
+        for invoice in db.pending_invoices():
+            try:
+                remote = await get_payment(api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY, payment_id=str(invoice['payment_id']))
+                status = str(remote.get('status') or '').lower()
+                if status == 'paid' and verified_rollypay_payment(remote, invoice):
+                    db.set_invoice_status(str(invoice['payment_id']), 'paid')
+                    await safe_notify(bot, int(invoice['buyer_user_id']), 'Оплата по счёту подтверждена.')
+                    await safe_notify(bot, int(invoice['created_by_id']), f"Счёт для <code>{invoice['buyer_user_id']}</code> оплачен.")
+                elif status in {'expired', 'canceled', 'cancelled', 'failed'}: db.set_invoice_status(str(invoice['payment_id']), status)
+            except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc: logger.warning('Invoice reconciliation failed: %s', exc)
+        for giveaway in db.due_giveaways(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")):
+            giveaway_id = int(giveaway['id'])
+            winner = db.draw_giveaway(giveaway_id)
+            final = db.giveaway(giveaway_id)
+            winner_text = f"<code>{winner}</code>" if winner else "нет оплаченных билетов"
+            result = f"🏁 <b>Розыгрыш #{giveaway_id} завершён</b>\n{html.escape(str(giveaway['title']))}\n\nПобедитель: {winner_text}"
+            await safe_bot_send_message(bot, moderation_chat_id(), result)
+            channel_id, channel_message_id = final['channel_chat_id'], final['channel_message_id']
+            if channel_id and channel_message_id:
+                try:
+                    await bot.edit_message_text(
+                        chat_id=channel_id, message_id=int(channel_message_id), text=result, reply_markup=None,
                     )
-                await asyncio.sleep(0.05)
-            for ticket in db.pending_giveaway_tickets():
-                try:
-                    remote = await get_payment(api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY, payment_id=str(ticket['payment_id']))
-                    status = str(remote.get('status') or '').lower()
-                    if status == 'paid' and verified_rollypay_payment(remote, ticket):
-                        db.set_giveaway_ticket_status(str(ticket['payment_id']), 'paid')
-                        await safe_notify(bot, int(ticket['user_id']), f"Оплата подтверждена. Билет в розыгрыш «{html.escape(str(ticket['title']))}» получен.")
-                    elif status in {'expired', 'canceled', 'cancelled', 'failed'}: db.set_giveaway_ticket_status(str(ticket['payment_id']), status)
-                except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc: logger.warning('Ticket reconciliation failed: %s', exc)
-            for invoice in db.pending_invoices():
-                try:
-                    remote = await get_payment(api_base=ROLLYPAY_API_BASE, api_key=ROLLYPAY_API_KEY, payment_id=str(invoice['payment_id']))
-                    status = str(remote.get('status') or '').lower()
-                    if status == 'paid' and verified_rollypay_payment(remote, invoice):
-                        db.set_invoice_status(str(invoice['payment_id']), 'paid')
-                        await safe_notify(bot, int(invoice['buyer_user_id']), 'Оплата по счёту подтверждена.')
-                        await safe_notify(bot, int(invoice['created_by_id']), f"Счёт для <code>{invoice['buyer_user_id']}</code> оплачен.")
-                    elif status in {'expired', 'canceled', 'cancelled', 'failed'}: db.set_invoice_status(str(invoice['payment_id']), status)
-                except (RollyPayError, InvalidOperation, TypeError, ValueError) as exc: logger.warning('Invoice reconciliation failed: %s', exc)
-            for giveaway in db.due_giveaways(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")):
-                giveaway_id = int(giveaway['id'])
-                winner = db.draw_giveaway(giveaway_id)
-                final = db.giveaway(giveaway_id)
-                winner_text = f"<code>{winner}</code>" if winner else "нет оплаченных билетов"
-                result = f"🏁 <b>Розыгрыш #{giveaway_id} завершён</b>\n{html.escape(str(giveaway['title']))}\n\nПобедитель: {winner_text}"
-                await safe_bot_send_message(bot, moderation_chat_id(), result)
-                channel_id, channel_message_id = final['channel_chat_id'], final['channel_message_id']
-                if channel_id and channel_message_id:
-                    try:
-                        await bot.edit_message_text(
-                            chat_id=channel_id, message_id=int(channel_message_id), text=result, reply_markup=None,
-                        )
-                    except TelegramAPIError as exc:
-                        logger.warning("Could not close giveaway card %s: %s", giveaway_id, exc)
-        await flush_payment_group_notifications(bot)
-        await asyncio.sleep(12)
+                except TelegramAPIError as exc:
+                    logger.warning("Could not close giveaway card %s: %s", giveaway_id, exc)
+    await flush_payment_group_notifications(bot)
 
 async def consume_admin_session(message: Message, bot: Bot) -> bool:
     """Process the value requested by the admin panel in the chat that opened it."""
