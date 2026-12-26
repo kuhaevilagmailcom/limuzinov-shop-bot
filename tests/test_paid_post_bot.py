@@ -195,7 +195,7 @@ class PaidPostBotTests(unittest.IsolatedAsyncioTestCase):
         payment = {
             **fake_submission(), "submission_id": 99, "payment_id": "confirmed",
             "buyer_user_id": 111, "status": "processing", "action": "post_removal",
-            "removal_alerted": 0,
+            "removal_alerted": 0, "order_row": 5,
         }
         bot = AsyncMock()
         with patch.object(app, "db") as db, patch.object(app, "ROLLYPAY_API_KEY", "key"), \
@@ -215,13 +215,27 @@ class PaidPostBotTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(send.await_args.kwargs["reply_markup"].inline_keyboard)
             provider.assert_not_awaited()
 
-    async def test_old_post_gets_no_removal_invoice(self):
-        sub = {**fake_submission(), "published_at": "2020-01-01 05:00:00"}
-        msg = fake_message()
-        with patch.object(app, "create_payment", new=AsyncMock()) as create:
-            self.assertFalse(await app.start_post_action_payment(msg, sub, "post_removal"))
-        create.assert_not_awaited()
-        self.assertIn("48", msg.answer.await_args.args[0])
+    async def test_old_paid_post_goes_to_moderators_without_delete_attempt(self):
+        payment = {
+            **fake_submission(), "submission_id": 99, "payment_id": "confirmed",
+            "published_at": "2020-01-01", "buyer_user_id": 111, "status": "processing",
+            "action": "post_removal", "removal_alerted": 0, "order_row": 5,
+        }
+        bot = AsyncMock()
+        with patch.object(app, "db") as db, patch.object(app, "ROLLYPAY_API_KEY", "key"), \
+             patch.object(app, "moderation_chat_id", return_value=-123), \
+             patch.object(app, "safe_bot_send_message", new=AsyncMock()) as send:
+            db.pending_removal_payments.return_value = [payment]
+            await app.poll_payments(bot)
+            group, buyer = send.await_args_list
+            self.assertEqual(group.args[1], -123)
+            self.assertIn("Фейм, удаляй бегом!", group.args[2])
+            self.assertIn("https://t.me/c/1234567890/700", group.args[2])
+            self.assertEqual(buyer.args[1], 111)
+            payment["removal_alerted"] = 1
+            await app.poll_payments(bot)
+            self.assertEqual(send.await_count, 2)
+            bot.delete_message.assert_not_awaited()
 
     async def test_removal_title_matches_invoice(self):
         msg = fake_message()
@@ -230,6 +244,7 @@ class PaidPostBotTests(unittest.IsolatedAsyncioTestCase):
              patch.object(app, "create_payment", new=AsyncMock(return_value={
                  "payment_id": "payment-delete", "pay_url": "https://example.test/pay"
              })) as create, patch.object(app.db, "create_removal_payment"):
-            self.assertTrue(await app.start_post_action_payment(msg, fake_submission(), "post_removal"))
+            self.assertTrue(await app.start_post_action_payment(msg, {**fake_submission(), "published_at": "2020-01-01"}, "post_removal"))
+        self.assertIn("вручную", msg.answer.await_args.args[0])
         self.assertIn("<b>Удаление поста #99</b>", msg.answer.await_args.args[0])
         self.assertEqual(create.await_args.kwargs["description"], "Удаление поста #99")

@@ -671,11 +671,25 @@ class Storage:
 
     def pending_removal_payments(self) -> list[sqlite3.Row]:
         return list(self.conn.execute(
-            "SELECT p.*, s.published_chat_id, s.published_message_ids, s.removed_at, "
+            "SELECT p.*, p.rowid AS order_row, s.published_at, s.published_chat_id, s.published_message_ids, s.removed_at, "
             "s.username, s.full_name, s.user_id, s.author_disclosure_consent "
             "FROM removal_payments p JOIN submissions s ON s.id=p.submission_id "
             "WHERE p.status IN ('created','processing') ORDER BY p.created_at"
         ))
+
+    def complete_manual_removal(self, order_row: int):
+        with self.conn:
+            payment = self.conn.execute(
+                "UPDATE removal_payments SET status='paid' WHERE rowid=? AND status='processing' "
+                "AND action='post_removal' AND removal_alerted=1 RETURNING submission_id,buyer_user_id",
+                (order_row,),
+            ).fetchone()
+            if payment:
+                self.conn.execute(
+                    "UPDATE submissions SET removed_at=COALESCE(removed_at,datetime('now')) WHERE id=?",
+                    (payment["submission_id"],),
+                )
+            return payment
 
     def mark_removal_alerted(self, payment_id: str) -> None:
         with self.conn:

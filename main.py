@@ -1344,6 +1344,16 @@ def forwarded_channel_post(message: Message) -> tuple[int, int] | None:
     return chat_id, message_id
 
 
+def removal_needs_moderator(sub) -> bool:
+    try:
+        published = datetime.fromisoformat(str(sub["published_at"]))
+    except (ValueError, KeyError, IndexError):
+        return False  # Unknown age: try Telegram first.
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - published >= timedelta(hours=48)
+
+
 async def start_post_action_payment(message: Message, sub, action: str, *, buyer=None, from_forward: bool = False) -> bool:
     """Create a fresh invoice for a verified tracked post."""
     buyer = buyer or message.from_user
@@ -1365,17 +1375,6 @@ async def start_post_action_payment(message: Message, sub, action: str, *, buyer
             "Этот пост пока не готов к оплате: нет данных публикации. Обратись к администратору."
         )
         return False
-    if action == "post_removal":
-        try:
-            published = datetime.fromisoformat(str(sub["published_at"]))
-        except (ValueError, KeyError, IndexError):
-            await message.answer("Не удалось проверить дату публикации. Счёт не выставлен.")
-            return False
-        if published.tzinfo is None:
-            published = published.replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) - published >= timedelta(hours=48):
-            await message.answer("Посту уже 48 часов. Бот не может его удалить. Счёт не выставлен.")
-            return False
     if action not in {"post_removal", "author_lookup", "anonymity"}:
         await message.answer("Неизвестное действие. Выбери кнопку ещё раз.")
         return False
@@ -1420,6 +1419,8 @@ async def start_post_action_payment(message: Message, sub, action: str, *, buyer
         return False
 
     text = f"<b>{title}</b>\n\nСтоимость: <b>{amount} ₽</b>"
+    if action == "post_removal" and removal_needs_moderator(sub):
+        text += "\nПост старше 48 часов. После оплаты его вручную удалит администратор."
     await message.answer(
         text,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -1672,6 +1673,42 @@ async def removed_post_author_lookup(callback: CallbackQuery, bot: Bot) -> None:
         db.clear_post_action(callback.from_user.id)
 
 
+async def send_manual_removal_order(bot: Bot, payment, old_post: bool) -> None:
+    channel = str(payment["published_chat_id"])
+    path = "c/" + channel[4:] if channel.startswith("-100") else channel.lstrip("@")
+    links = [
+        f"https://t.me/{path}/{message_id}" for message_id in published_message_ids(payment)
+    ]
+    reason = "Пост старше 48 часов." if old_post else "Бот не смог удалить пост."
+    await safe_bot_send_message(
+        bot, moderation_chat_id(),
+        f"<b>Фейм, удаляй бегом!</b>\nУдаление поста #{payment['submission_id']} оплачено. "
+        f"{reason} Открой публикацию и удали вручную.\n" + "\n".join(links),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Подтвердить, что удалил", callback_data=f"manualremoved:{payment['order_row']}")
+        ]]),
+    )
+
+
+@router.callback_query(F.data.startswith("manualremoved:"))
+async def confirm_manual_removal(callback: CallbackQuery, bot: Bot) -> None:
+    match = re.fullmatch(r"manualremoved:([1-9][0-9]*)", callback.data or "")
+    if (not match or not callback.message or not same_chat(callback.message.chat.id, moderation_chat_id())
+            or not await is_moderation_admin(bot, callback.from_user.id)):
+        await callback.answer("Только для администраторов группы.", show_alert=True)
+        return
+    payment = db.complete_manual_removal(int(match.group(1)))
+    if not payment:
+        await callback.answer("Заказ уже закрыт или недоступен.", show_alert=True)
+        return
+    await callback.answer("Удаление подтверждено.")
+    await safe_notify(
+        bot, int(payment["buyer_user_id"]), "✅ Администратор подтвердил удаление поста.",
+        reply_markup=author_lookup_offer_keyboard(int(payment["submission_id"])),
+    )
+    await callback.message.edit_reply_markup(reply_markup=None)
+
+
 async def delete_published_submission(bot: Bot, sub, message_ids: list[int]) -> bool:
     chat_id = parse_chat_id(sub["published_chat_id"])
     if chat_id is None or not message_ids:
@@ -1829,7 +1866,8 @@ async def poll_payments(bot: Bot) -> None:
                                 "Обратитесь к администратору за возвратом повторной оплаты.",
                             )
                             continue
-                        if await delete_published_submission(
+                        old_post = removal_needs_moderator(payment)
+                        if not old_post and await delete_published_submission(
                             bot, payment, published_message_ids(payment)
                         ):
                             db.mark_removed(int(payment["submission_id"]))
@@ -1841,19 +1879,12 @@ async def poll_payments(bot: Bot) -> None:
                                 reply_markup=author_lookup_offer_keyboard(int(payment["submission_id"])),
                             )
                         elif not payment["removal_alerted"] and moderation_chat_id() is not None:
-                            await safe_bot_send_message(
-                                bot, moderation_chat_id(),
-                                f"⚠️ Оплата получена, но пост #{payment['submission_id']} не удалён. "
-                                f"Канал: <code>{html.escape(str(payment['published_chat_id']))}</code>, "
-                                f"сообщения: {published_message_ids(payment)}. "
-                                f"Платёж: <code>{html.escape(payment_id)}</code>. "
-                                "Проверьте публикацию и права бота; удалите пост вручную или оформите возврат.",
-                            )
+                            await send_manual_removal_order(bot, payment, old_post)
                             db.mark_removal_alerted(payment_id)
                             await safe_notify(
                                 bot, int(payment["buyer_user_id"]),
-                                "Оплата получена, но удалить пост автоматически не удалось. "
-                                "Администраторы уведомлены. Повторно платить не нужно.",
+                                "Оплата получена. Заказ на удаление передан администраторам. "
+                                "Повторно платить не нужно.",
                             )
                     else:
                         logger.error("Unknown paid post action %r in %s", action, payment_id)
